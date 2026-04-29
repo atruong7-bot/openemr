@@ -2,7 +2,6 @@
 dockerfilePath = "Dockerfile"
 
 [deploy]
-startCommand = "/run.sh"
 healthcheckPath = "/meta/health/readyz"
 healthcheckTimeout = 300
 restartPolicyType = "ON_FAILURE"
