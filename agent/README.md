@@ -1,0 +1,66 @@
+# Clinical Co-Pilot Agent
+
+Python FastAPI service implementing the conversational AI agent described in `../ARCHITECTURE.md`. Calls the deployed OpenEMR REST API, orchestrates with LangGraph, generates with Claude Sonnet, verifies output against tool results, and traces everything to Langfuse.
+
+## Layout
+
+```
+agent/
+  app/
+    main.py             FastAPI entrypoint; serves /chat, /healthz, and the static UI
+    config.py           Pydantic settings loaded from environment
+    logging_setup.py    structlog configuration
+    agent/
+      graph.py          LangGraph state machine
+      verifier.py       Post-generation verification layer
+      prompt.py         System prompt
+    tools/
+      openemr_client.py OAuth2 token + base HTTP client
+      openemr_tools.py  Tool functions wrapping OpenEMR REST endpoints
+      openfda.py        Drug interaction lookup (external)
+    static/
+      index.html        Single-page chat UI (no framework)
+  eval/
+    cases/              Eval case YAML files
+    runner.py           Eval CLI runner
+    graders.py          Rule-based and LLM-as-judge graders
+    results/            Output (gitignored)
+  Dockerfile
+  railway.toml
+  requirements.txt
+  .env.example
+```
+
+## Local development
+
+```bash
+cd agent
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# Fill .env with your keys
+uvicorn app.main:app --reload --port 8000
+```
+
+Then open http://localhost:8000.
+
+## Running the eval suite
+
+```bash
+python -m eval.runner
+```
+
+Results are written to `eval/results/<timestamp>.json` and traces are tagged with `eval_case_id` so they show up in the Langfuse dashboard filtered.
+
+## Deploy to Railway
+
+This directory has its own `Dockerfile` and `railway.toml`. Configure as a separate Railway service pointing at `agent/`. Set all variables from `.env.example` in the service's Variables tab.
+
+## Documented limitations
+
+This service implements three deliberate scope cuts for Early Submission. See `../ARCHITECTURE.md` ("Demo-Stage Simplifications") and `../CHANGES.md`:
+
+1. Langfuse Cloud (not self-hosted)
+2. Single-page HTML chat UI (not embedded React in OpenEMR)
+3. OAuth2 `client_credentials` grant (not Authorization Code; per-physician access not enforced — see `../AUDIT.md` s1.1)

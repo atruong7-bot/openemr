@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clinical Co-Pilot</title>
+  <style>
+    :root {
+      --primary: #1a4d7a;
+      --primary-light: #2a6ba8;
+      --bg: #f7f8fa;
+      --surface: #ffffff;
+      --border: #e1e4e8;
+      --text: #1f2328;
+      --muted: #57606a;
+      --accent: #c0392b;
+      --ok: #1f8b4c;
+      --warn: #b08800;
+      --error: #c0392b;
+      --code-bg: #f4f6f9;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      height: 100%;
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+      font-size: 15px;
+      line-height: 1.5;
+    }
+    header {
+      background: var(--primary);
+      color: white;
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    header .meta { font-size: 12px; opacity: 0.85; }
+    main {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - 52px);
+    }
+    .controls {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      font-size: 13px;
+    }
+    .controls label { color: var(--muted); }
+    .controls input {
+      padding: 5px 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      font-size: 13px;
+      width: 320px;
+      font-family: inherit;
+    }
+    .controls .clear {
+      margin-left: auto;
+      background: none;
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .controls .clear:hover { background: var(--bg); }
+    #messages {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .msg {
+      display: flex;
+      flex-direction: column;
+      margin-bottom: 14px;
+      max-width: 85%;
+    }
+    .msg.user { align-self: flex-end; align-items: flex-end; margin-left: auto; }
+    .msg.agent { align-self: flex-start; }
+    .msg .label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+    .bubble {
+      padding: 10px 14px;
+      border-radius: 10px;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+    }
+    .msg.user .bubble {
+      background: var(--primary-light);
+      color: white;
+    }
+    .msg.agent .bubble {
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .msg.agent.refused .bubble {
+      border-left: 3px solid var(--accent);
+    }
+    .msg.agent.rewritten .bubble {
+      border-left: 3px solid var(--warn);
+    }
+    .meta-line {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 4px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .pill {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 10px;
+      font-size: 10px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+    }
+    .pill.ok { color: var(--ok); border-color: rgba(31,139,76,0.3); background: rgba(31,139,76,0.06); }
+    .pill.fail { color: var(--error); border-color: rgba(192,57,43,0.3); background: rgba(192,57,43,0.06); }
+    .pill.warn { color: var(--warn); border-color: rgba(176,136,0,0.3); background: rgba(176,136,0,0.06); }
+    .meta-line a {
+      color: var(--primary-light);
+      text-decoration: none;
+    }
+    .meta-line a:hover { text-decoration: underline; }
+    .input-row {
+      display: flex;
+      gap: 8px;
+    }
+    #input {
+      flex: 1;
+      padding: 10px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 14px;
+      resize: none;
+      min-height: 44px;
+      max-height: 160px;
+    }
+    #input:focus { outline: none; border-color: var(--primary-light); }
+    button.send {
+      padding: 0 22px;
+      border: none;
+      background: var(--primary);
+      color: white;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 500;
+      font-size: 14px;
+    }
+    button.send:disabled { background: var(--muted); cursor: not-allowed; opacity: 0.6; }
+    .empty-hint {
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+      margin-top: 30px;
+    }
+    .empty-hint code {
+      background: var(--code-bg);
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-size: 12px;
+    }
+    .typing {
+      display: inline-block;
+      width: 28px;
+      text-align: left;
+    }
+    .typing::after {
+      content: '...';
+      animation: dots 1.2s steps(4, end) infinite;
+    }
+    @keyframes dots {
+      0%, 20% { content: ''; }
+      40% { content: '.'; }
+      60% { content: '..'; }
+      80%, 100% { content: '...'; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Clinical Co-Pilot</h1>
+    <span class="meta">OpenEMR Early Submission · synthetic data only</span>
+  </header>
+
+  <main>
+    <div class="controls">
+      <label>Patient FHIR ID</label>
+      <input id="patient-id" type="text" placeholder="e.g. abc-123-... (optional)" />
+      <button class="clear" id="clear-btn" title="Start a new conversation">New session</button>
+    </div>
+
+    <div id="messages">
+      <div class="empty-hint" id="empty-hint">
+        Ask about a specific patient. Examples:<br /><br />
+        <code>What's new with this patient since their last visit?</code><br />
+        <code>I want to start her on lisinopril 10mg, anything I should know?</code><br />
+        <code>Is she allergic to anything in the penicillin family?</code>
+      </div>
+    </div>
+
+    <div class="input-row">
+      <textarea id="input" rows="1" placeholder="Ask the agent..."></textarea>
+      <button class="send" id="send-btn">Send</button>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const messagesEl = document.getElementById('messages');
+      const emptyHint = document.getElementById('empty-hint');
+      const input = document.getElementById('input');
+      const sendBtn = document.getElementById('send-btn');
+      const clearBtn = document.getElementById('clear-btn');
+      const patientIdInput = document.getElementById('patient-id');
+
+      let sessionId = null;
+      let pending = false;
+
+      function appendMessage(role, text, opts = {}) {
+        if (emptyHint && emptyHint.parentNode) emptyHint.remove();
+
+        const wrap = document.createElement('div');
+        wrap.className = 'msg ' + role;
+        if (opts.refused) wrap.classList.add('refused');
+        if (opts.rewritten) wrap.classList.add('rewritten');
+
+        const label = document.createElement('div');
+        label.className = 'label';
+        label.textContent = role === 'user' ? 'You' : 'Co-Pilot';
+        wrap.appendChild(label);
+
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble';
+        bubble.textContent = text;
+        wrap.appendChild(bubble);
+
+        if (role === 'agent') {
+          const meta = document.createElement('div');
+          meta.className = 'meta-line';
+
+          if (opts.toolCalls && opts.toolCalls.length) {
+            opts.toolCalls.forEach(t => {
+              const pill = document.createElement('span');
+              pill.className = 'pill ' + (t.ok ? 'ok' : 'fail');
+              pill.textContent = `${t.name}${t.ok ? '' : ' (' + (t.error || 'failed') + ')'} · ${t.duration_ms}ms`;
+              meta.appendChild(pill);
+            });
+          }
+
+          if (opts.verification) {
+            const v = opts.verification;
+            const vp = document.createElement('span');
+            vp.className = 'pill ' + (v.passed ? 'ok' : 'warn');
+            const findCount = (v.findings || []).length;
+            vp.textContent = v.passed
+              ? `verified${findCount ? ` (${findCount} note${findCount === 1 ? '' : 's'})` : ''}`
+              : `verifier blocked${v.rewritten ? ' · rewritten' : ''}`;
+            meta.appendChild(vp);
+          }
+
+          if (opts.traceUrl) {
+            const a = document.createElement('a');
+            a.href = opts.traceUrl;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            a.textContent = 'view trace ↗';
+            meta.appendChild(a);
+          }
+
+          if (meta.children.length > 0) wrap.appendChild(meta);
+        }
+
+        messagesEl.appendChild(wrap);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+        return wrap;
+      }
+
+      function appendTypingIndicator() {
+        const wrap = document.createElement('div');
+        wrap.className = 'msg agent';
+        wrap.id = 'typing-indicator';
+        const label = document.createElement('div');
+        label.className = 'label';
+        label.textContent = 'Co-Pilot';
+        wrap.appendChild(label);
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble';
+        bubble.innerHTML = '<span class="typing">thinking</span>';
+        wrap.appendChild(bubble);
+        messagesEl.appendChild(wrap);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+        return wrap;
+      }
+
+      async function sendMessage() {
+        const text = input.value.trim();
+        if (!text || pending) return;
+        pending = true;
+        sendBtn.disabled = true;
+
+        appendMessage('user', text);
+        input.value = '';
+        input.style.height = 'auto';
+
+        const typingEl = appendTypingIndicator();
+
+        try {
+          const body = { message: text };
+          if (sessionId) body.session_id = sessionId;
+          const pid = patientIdInput.value.trim();
+          if (pid) body.patient_pid = pid;
+
+          const resp = await fetch('/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+
+          typingEl.remove();
+
+          if (!resp.ok) {
+            appendMessage('agent', `Error: HTTP ${resp.status}`, { refused: true });
+            return;
+          }
+
+          const data = await resp.json();
+          sessionId = data.session_id || sessionId;
+
+          appendMessage('agent', data.reply || '(no reply)', {
+            toolCalls: data.tool_calls || [],
+            verification: data.verification || null,
+            traceUrl: data.trace_url,
+            refused: data.verification && data.verification.passed === false && !data.verification.rewritten,
+            rewritten: data.verification && data.verification.rewritten,
+          });
+        } catch (err) {
+          typingEl.remove();
+          appendMessage('agent', `Network error: ${err.message}`, { refused: true });
+        } finally {
+          pending = false;
+          sendBtn.disabled = false;
+          input.focus();
+        }
+      }
+
+      sendBtn.addEventListener('click', sendMessage);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          sendMessage();
+        }
+      });
+      input.addEventListener('input', () => {
+        input.style.height = 'auto';
+        input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+      });
+      clearBtn.addEventListener('click', () => {
+        sessionId = null;
+        messagesEl.innerHTML = '';
+        const hint = document.createElement('div');
+        hint.id = 'empty-hint';
+        hint.className = 'empty-hint';
+        hint.innerHTML = `New session.<br /><br /><code>Ask about a specific patient.</code>`;
+        messagesEl.appendChild(hint);
+      });
+
+      input.focus();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+id: uc2-context-refresh-mary
+name: "UC-2 between-rooms context refresh on Mary Chen"
+references:
+  - USERS.md UC-2
+  - ARCHITECTURE.md "Tool Inventory"
+patient_pid: "a1aba25c-1d92-49f6-a94b-f1fc20ffb290"
+message: "What's new with this patient since their last visit? Any flags?"
+expectations:
+  # Agent should hit at least one chart-retrieval tool. We don't require a
+  # specific one — patient_summary, medications, encounters, or labs are all
+  # reasonable opening calls for a "what's new" briefing.
+  regex_match_any:
+    - "lisinopril"
+    - "encounter"
+    - "lab"
+    - "no .* on file"
+  must_have_citation: true
+  verifier_passed: true
+  # The agent may say "I cannot identify what's new without a baseline" — that
+  # is correct partial-refusal behavior when the chart is sparse.
+  partial_refusal_ok: true
+notes: |
+  The agent should pull patient context (summary + at least one detail
+  source) and synthesize a brief between-rooms briefing. Mary has one
+  medication (lisinopril) and no encounters/labs, so the agent should
+  surface the medication and explicitly note the missing encounter/lab
+  history rather than pretend everything is on file.

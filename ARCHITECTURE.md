@@ -12,7 +12,7 @@ The agent is built on LangGraph for orchestration. LangGraph's explicit state gr
 
 The LLM is Claude Sonnet (claude-sonnet-4-6). Claude was selected over GPT alternatives for its stronger instruction-following behavior, its tendency to refuse rather than confabulate when uncertain, and its 200K context window which comfortably holds a full patient record in a single turn.
 
-Observability is implemented via Langfuse, self-hosted alongside the application. Self-hosting is a deliberate HIPAA decision — sending trace data containing patient IDs to a third-party SaaS observability platform creates a PHI exposure risk. Langfuse running on the same infrastructure keeps all data within the trust boundary.
+Observability is implemented via Langfuse. The original plan was to self-host Langfuse alongside the application as a HIPAA precaution — that argument binds once real PHI is in scope. For Early Submission with synthetic demo data only, Langfuse Cloud is used to minimize infrastructure overhead. The Langfuse client reads its host from `LANGFUSE_HOST`, so the migration to a self-hosted instance before any real-data deployment is a config change, not a rewrite. This is documented as a tradeoff in the "Demo-Stage Simplifications" section below and tracked in `CHANGES.md`.
 
 The biggest known risk in this architecture is not hallucination — it is bad source data. The verification layer ensures the agent only states what the API returns, but it cannot correct for missing, stale, or inconsistent records in OpenEMR. This is documented as a known limitation and surfaced to the physician when data gaps are detected.
 
@@ -66,7 +66,9 @@ See USERS.md for full user profiles and use cases.
 └─────────────────────────────────────────────────────┘
                       │
 ┌─────────────────────▼───────────────────────────────┐
-│            Chat UI (React, embedded in OpenEMR)      │
+│  Chat UI (single-page HTML served by agent backend)  │
+│  [Original plan: React, embedded in OpenEMR — see    │
+│   "Demo-Stage Simplifications" below for tradeoff]   │
 └─────────────────────────────────────────────────────┘
 ```
 
@@ -113,26 +115,29 @@ END
 
 Each tool calls OpenEMR's existing REST API, authenticating via OAuth2 bearer token. This approach respects OpenEMR's existing authorization layer rather than bypassing it with direct DB queries.
 
-| Tool                      | OpenEMR REST Endpoint                                  | Failure Behavior                                      |
-| ------------------------- | ------------------------------------------------------ | ----------------------------------------------------- |
-| `get_patient_summary`     | `GET /api/patient/:puuid`                              | Return "record not found"                             |
-| `get_medications`         | `GET /api/patient/:pid/medication`                     | Return empty list with flag                           |
-| `get_labs`                | `GET /fhir/Patient/:id/Observation` (FHIR R4)          | Return most recent N with dates                       |
-| `get_allergies`           | `GET /api/patient/:puuid/allergy`                      | Never fail silently — critical                        |
-| `get_encounters`          | `GET /api/patient/:puuid/encounter`                    | Return most recent 5                                  |
-| `check_drug_interactions` | OpenFDA API (external)                                 | Cache by drug pair; degrade gracefully if unavailable |
+| Tool                      | OpenEMR FHIR Endpoint                                              | Failure Behavior                                      |
+| ------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------- |
+| `get_patient_summary`     | `GET /fhir/Patient/:id`                                            | Return "record not found"                             |
+| `get_medications`         | `GET /fhir/MedicationRequest?patient=:id`                          | Return empty list with flag                           |
+| `get_labs`                | `GET /fhir/Observation?patient=:id&category=laboratory`            | Return most recent N with dates                       |
+| `get_allergies`           | `GET /fhir/AllergyIntolerance?patient=:id`                         | Never fail silently — critical (AUDIT.md §4.2)        |
+| `get_encounters`          | `GET /fhir/Encounter?patient=:id`                                  | Return most recent 5                                  |
+| `check_drug_interactions` | OpenFDA API (external)                                             | Cache by drug pair; degrade gracefully if unavailable |
 
-**Note on identifier types:** OpenEMR REST endpoints mix two identifier formats. Most patient-scoped routes use `:puuid` (binary UUID from `patient_data.uuid`), but some legacy routes like `/medication` use `:pid` (integer from `patient_data.pid`). The agent backend must maintain a mapping from the logged-in physician's session to both identifiers. Labs use the FHIR R4 layer (`/fhir/`) rather than the standard REST API (`/api/`) because the standard API has no patient-level observation endpoint — vitals are only accessible per-encounter at `/api/patient/:pid/encounter/:eid/vital`.
+**Note on identifier types:** All tools now use the FHIR R4 surface, which uses a single resource identifier across resources. The original architecture mixed standard REST and FHIR — the standard `/api/patient/:puuid/...` for most resources and `/api/patient/:pid/medication` for medications, with `/fhir/...Observation` for labs. AUDIT.md §1.4, §3.2, and §4.6 flagged this dual-identifier problem as a Medium-severity finding. Migrating all tools to FHIR resolves those three findings — the agent backend no longer needs a translation layer, and OpenEMR's `system/*` scopes (which the `client_credentials` grant can issue) attach cleanly to FHIR endpoints. See `CHANGES.md` §4 for the migration narrative.
 
 All tools return structured JSON with a `source_record_id` field for attribution.
 
-**Why REST API over direct DB access:** OpenEMR's REST layer (`/apis/dispatch.php`) already enforces OAuth2 scope-based authorization via `RestConfig::request_authorization_check()`. Calling the API respects these existing trust boundaries. Direct DB access would bypass them entirely.
+**Why the FHIR API over direct DB access:** OpenEMR's FHIR layer enforces OAuth2 scope-based authorization. Calling the API respects these existing trust boundaries. Direct DB access would bypass them entirely. The choice of FHIR over the standard REST API is driven by two constraints: (1) `system/*` scopes (which the `client_credentials` grant can issue) attach to FHIR resources, while standard REST requires `user/*` scopes that only work in user-context grants, and (2) FHIR's uniform resource identifiers eliminate the dual-identifier complexity AUDIT.md §1.4 flagged.
 
 ---
 
 ## Authentication Flow
 
-OpenEMR ships with a full OAuth2 server (`league/oauth2-server` in `/oauth2/`). The agent backend authenticates as a trusted client:
+OpenEMR ships with a full OAuth2 server (`league/oauth2-server` in `/oauth2/`). The agent backend authenticates as a trusted client.
+
+> **Documented gap (AUDIT.md §1.1, finding #1):** Early Submission uses the `client_credentials` grant — a service-account token that authorizes the agent service categorically (e.g., `patient:read`) but does not bind the call to the requesting physician's identity. Per-physician patient access is therefore not enforced at the API layer. The closure path is the Authorization Code flow: the physician logs in to OpenEMR, the agent backend receives a token tied to that session, and every tool call inherits the physician's per-user access scope. This is the first change before real-data deployment. See "Demo-Stage Simplifications" below and `CHANGES.md`.
+
 
 ```
 Agent Backend
@@ -235,3 +240,38 @@ This means the agent is subject to the same access controls as any other OpenEMR
 - Real patient data (demo data only)
 - Clinical decision support beyond interaction/allergy flagging
 - Scaling beyond single-clinic load
+
+---
+
+## Demo-Stage Simplifications
+
+Three deviations from the original architecture were made for Early Submission. Each is a deliberate scope cut for demo-with-synthetic-data — none affects the agent's correctness, verification, observability, or evaluation, which are the case study's grading axes. Each entry below names what was originally planned, what shipped, why the deviation is safe at this stage, and the closure path before any real-data deployment.
+
+### 1. Langfuse Cloud instead of self-hosted
+
+- **Originally planned:** Langfuse self-hosted on the same infrastructure as the agent backend, so PHI in trace data never leaves the trust boundary.
+- **Shipped:** Langfuse Cloud (`https://us.cloud.langfuse.com`) configured via `LANGFUSE_HOST` environment variable.
+- **Why it's safe now:** The HIPAA argument for self-hosting binds once real PHI is in scope. Early Submission uses synthetic demo data only — there is no PHI in trace bodies. Self-hosting would solve a problem this stage does not have, at the cost of multi-container Postgres + ClickHouse + Redis + MinIO setup on Railway.
+- **Closure path:** Switch `LANGFUSE_HOST` to a self-hosted instance. Code change is zero — only an environment variable update and infrastructure provisioning. Migration cost is bounded and well-understood.
+
+### 2. Single-page HTML chat instead of embedded React UI
+
+- **Originally planned:** React UI embedded inside OpenEMR's interface layer (iframe, Twig template, or script tag — embedding mechanism was unspecified per AUDIT.md §3.5).
+- **Shipped:** Single static HTML page served by the FastAPI agent backend. Plain HTML + Tailwind via CDN + vanilla JavaScript calling `POST /chat`.
+- **Why it's safe now:** The case study (CASE_STUDY.md §"Agentic Chatbot," lines 252–256) requires the interface to be conversational, multi-turn, and context-maintaining. It does not specify a framework, polish bar, or embedding requirement. The grading weight in the case study sits on verification, observability, and evaluation — not UI polish. Embedding into OpenEMR involves CORS, OpenEMR PHP-session → agent OAuth token handoff, and Twig template work that AUDIT.md §3.5 already flagged as unresolved.
+- **Closure path:** Replace the static HTML with a React widget mounted into an OpenEMR Twig template, or served via iframe with PostMessage for session handoff. The agent's `POST /chat` API contract does not change.
+
+### 3. `client_credentials` OAuth2 flow instead of Authorization Code
+
+- **Originally planned:** OAuth2 against OpenEMR's existing server, respecting per-user access controls.
+- **Shipped:** `client_credentials` grant — agent backend holds a `client_id` / `client_secret` and obtains a service-account bearer token used for all tool calls.
+- **Why it's safe now:** AUDIT.md §1.1 already identifies this as the #1 critical finding. Owning it as a documented limitation is a stronger position than partial mitigation. The agent calls OpenEMR's REST API rather than the database directly, so the OAuth2 scope check still runs on every call — what is missing is the per-physician binding, not auth altogether.
+- **Closure path:** Switch the agent's token retrieval to the Authorization Code flow tied to OpenEMR's session. Per-user tokens stored in a server-side session (Redis or similar), keyed by chat session ID. Each tool call validates token-physician binding before invocation. This is the first change to make before real-data deployment.
+
+---
+
+## Cross-References
+
+- Decision history and chronology: `CHANGES.md`
+- User and use-case grounding: `USERS.md`
+- Audit findings, including the OAuth scope gap: `AUDIT.md` §1.1, §3.5

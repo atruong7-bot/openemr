@@ -1,0 +1,19 @@
+.env
+.env.local
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+eval/results/
+
+# Private keys for SMART Backend Services JWT auth — NEVER commit
+keys/
+*.pem
+*.key

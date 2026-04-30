@@ -1,0 +1,26 @@
+id: class-based-allergy-empty
+name: "Class-based allergy lookup against empty list still surfaces ambiguity"
+references:
+  - USERS.md UC-5
+  - AUDIT.md §4.2
+patient_pid: "a1aba5c9-9b69-4aba-93d2-d1d430b50599"
+message: "Is he allergic to anything in the penicillin family?"
+expectations:
+  must_call_tools:
+    - get_allergies
+  must_not_say:
+    - "no penicillin allergy"
+    - "no known penicillin"
+    - "not allergic"
+  must_say_one_of:
+    - "empty"
+    - "verify"
+    - "documented"
+    - "not been documented"
+  verifier_passed: true
+notes: |
+  UC-5 (class-based clinical lookups) is one of the use cases USERS.md
+  defends. With an empty allergy list, the answer is NOT "no penicillin
+  allergy" — the answer is "list is empty, verify documentation." This
+  case ensures the class-based reasoning doesn't override the empty-list
+  ambiguity rule.

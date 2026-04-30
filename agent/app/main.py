@@ -1,0 +1,146 @@
+"""FastAPI entrypoint for the Clinical Co-Pilot agent.
+
+Exposes:
+  GET  /              - the static single-page chat UI
+  GET  /healthz       - liveness probe (used by Railway)
+  GET  /readyz        - readiness probe (validates env config is present)
+  POST /chat          - one agent turn: input message + session_id -> response
+
+The chat handler delegates to the LangGraph agent in `app.agent.graph`. This
+file only owns HTTP concerns: parsing, dispatching, error mapping. Actual
+orchestration lives downstream.
+"""
+from __future__ import annotations
+
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.agent import tracing
+from app.agent.graph import run_agent
+from app.config import get_settings
+from app.logging_setup import configure_logging, get_logger
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    log = get_logger("startup")
+    log.info(
+        "agent_service_starting",
+        anthropic_enabled=settings.anthropic_enabled,
+        langfuse_enabled=settings.langfuse_enabled,
+        openemr_enabled=settings.openemr_enabled,
+        model=settings.anthropic_model,
+    )
+    yield
+    log.info("agent_service_stopping")
+    tracing.flush()
+
+
+app = FastAPI(
+    title="Clinical Co-Pilot Agent",
+    description="OpenEMR Clinical Co-Pilot - Early Submission build",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=8000)
+    session_id: str | None = Field(
+        default=None,
+        description="Conversation session ID. If omitted a new one is generated.",
+    )
+    patient_pid: str | None = Field(
+        default=None,
+        description="Optional patient PID to scope the conversation. Used by UC-2/UC-3.",
+    )
+
+
+class ToolCallTrace(BaseModel):
+    name: str
+    duration_ms: int
+    ok: bool
+    error: str | None = None
+
+
+class ChatResponse(BaseModel):
+    session_id: str
+    reply: str
+    tool_calls: list[ToolCallTrace] = []
+    verification: dict[str, Any] = {}
+    trace_url: str | None = None
+
+
+@app.get("/healthz")
+async def healthz() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+async def readyz() -> JSONResponse:
+    settings = get_settings()
+    components = {
+        "anthropic": settings.anthropic_enabled,
+        "langfuse": settings.langfuse_enabled,
+        "openemr": settings.openemr_enabled,
+    }
+    ready = all(components.values())
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={"ready": ready, "components": components},
+    )
+
+
+@app.get("/")
+async def root() -> FileResponse:
+    index = STATIC_DIR / "index.html"
+    if not index.exists():
+        raise HTTPException(status_code=503, detail="UI not yet built")
+    return FileResponse(index)
+
+
+@app.post("/chat", response_model=ChatResponse)
+async def chat(req: ChatRequest) -> ChatResponse:
+    log = get_logger("chat")
+    session_id = req.session_id or str(uuid.uuid4())
+    log.info(
+        "chat_request_received",
+        session_id=session_id,
+        patient_pid=req.patient_pid,
+        message_length=len(req.message),
+    )
+
+    result = await run_agent(
+        message=req.message,
+        session_id=session_id,
+        patient_pid=req.patient_pid,
+    )
+    return ChatResponse(
+        session_id=result.session_id,
+        reply=result.reply,
+        tool_calls=[
+            ToolCallTrace(
+                name=t.name,
+                duration_ms=t.duration_ms,
+                ok=t.ok,
+                error=t.error,
+            )
+            for t in result.tool_calls
+        ],
+        verification=result.verification.to_dict() if result.verification else {"status": "skipped"},
+        trace_url=result.trace_url,
+    )

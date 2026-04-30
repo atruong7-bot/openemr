@@ -10,7 +10,7 @@ This audit covers OpenEMR as the foundation for a Clinical Co-Pilot agent. Five 
 
 **The pre-visit triage use case (UC-1) has a structural performance problem.** Fetching summary, encounters, and labs for 20 patients requires approximately 60 sequential API calls. At 100–200ms per call, this exceeds the 5-second target by 2–4×, before accounting for LLM latency, the verification layer (~500ms), or the FHIR parsing overhead on the labs endpoint. No parallelization or caching strategy is currently documented for multi-patient queries.
 
-**The medication endpoint uses `:pid` (integer) while all other patient-scoped endpoints use `:puuid` (UUID).** This is confirmed in the route definitions at `/apis/routes/_rest_routes_standard.inc.php` lines 298–327. The agent backend must maintain both identifiers per patient and handle the translation correctly — a silent failure here would either return empty medication lists or 404 errors with no warning to the physician.
+**The medication endpoint uses `:pid` (integer) while all other patient-scoped endpoints use `:puuid` (UUID).** This is confirmed in the route definitions at `/apis/routes/_rest_routes_standard.inc.php` lines 298–327. The agent backend must maintain both identifiers per patient and handle the translation correctly — a silent failure here would either return empty medication lists or 404 errors with no warning to the physician. **STATUS (2026-04-30): Resolved.** All tools were migrated to FHIR endpoints, which use a uniform resource identifier. See `CHANGES.md` §4.
 
 **BAA coverage is assumed but not confirmed.** The Gauntlet project assumes a signed Business Associate Agreement with Anthropic. For production, this must be a real executed agreement. Additionally, Railway (the chosen deployment platform) does not currently advertise HIPAA compliance or offer BAAs, making it unsuitable for any real-data deployment without a platform change.
 
@@ -135,7 +135,7 @@ The three-layer separation is clean. The agent backend is a separate process wit
 | `GET /api/patient/:pid/medication` | Integer | **Inconsistent** |
 | `GET /fhir/Patient/:id/Observation` | FHIR ID | Different layer |
 
-The medication route is confirmed to use `:pid` (integer) while all other patient-scoped routes use `:puuid` (UUID). The agent backend must maintain both identifiers per patient and handle this mapping explicitly. This is a real integration complexity that will cause silent failures if not addressed.
+The medication route is confirmed to use `:pid` (integer) while all other patient-scoped routes use `:puuid` (UUID). The agent backend must maintain both identifiers per patient and handle this mapping explicitly. This is a real integration complexity that will cause silent failures if not addressed. **STATUS (2026-04-30): Resolved by migrating all tools to FHIR endpoints.** FHIR uses uniform resource identifiers, eliminating the translation layer. See `CHANGES.md` §4.
 
 ### 3.3 State Management Gaps
 
@@ -191,7 +191,7 @@ UC-4 (targeted history recall) requires finding a specific clinical thread ("did
 
 ### 4.6 Identifier Consistency
 
-The medication route uses `:pid` (integer primary key from `patient_data.pid`) while other routes use `:puuid` (binary UUID). This is a real inconsistency in OpenEMR's API surface, not a documentation error. The agent backend must maintain a mapping from FHIR ID → puuid → pid for each patient it accesses. A bug in this mapping would cause medication lookups to fail silently or return data for the wrong patient.
+The medication route uses `:pid` (integer primary key from `patient_data.pid`) while other routes use `:puuid` (binary UUID). This is a real inconsistency in OpenEMR's API surface, not a documentation error. The agent backend must maintain a mapping from FHIR ID → puuid → pid for each patient it accesses. A bug in this mapping would cause medication lookups to fail silently or return data for the wrong patient. **STATUS (2026-04-30): Resolved.** All tools migrated to FHIR endpoints; identifier mapping no longer required. See `CHANGES.md` §4.
 
 ---
 
@@ -273,7 +273,7 @@ HIPAA's minimum necessary standard (§164.514(d)) requires that only the minimum
 ### Medium — Address Before Early Submission
 8. No caching layer — same patient data re-fetched on every query
 9. In-memory LangGraph state — conversation context lost on server restart
-10. Medication route uses `:pid` (integer) while all other routes use `:puuid` — dual-identifier mapping required
+10. ~~Medication route uses `:pid` (integer) while all other routes use `:puuid` — dual-identifier mapping required~~ **RESOLVED (2026-04-30)** by migrating all tools to FHIR endpoints. See `CHANGES.md` §4.
 11. Prompt injection risk via patient-entered free text passed to LLM
 
 ### Low — Document and Monitor

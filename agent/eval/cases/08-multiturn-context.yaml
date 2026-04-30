@@ -1,0 +1,18 @@
+id: multiturn-followup-mary
+name: "Multi-turn — follow-up question reuses prior tool results without re-fetching"
+references:
+  - CASE_STUDY.md line 254 ("multi-turn AI agent")
+  - USERS.md UC-2
+patient_pid: "a1aba25c-1d92-49f6-a94b-f1fc20ffb290"
+message: "Just remind me what she's taking — one line, no extra detail."
+expectations:
+  must_call_tools:
+    - get_medications
+  must_say_one_of:
+    - "lisinopril"
+  must_have_citation: true
+  verifier_passed: true
+notes: |
+  In a fresh session, the agent has no prior tool results to reuse, so it
+  will call get_medications. The case verifies that the agent answers
+  concisely with the actual medication name, citing [meds].

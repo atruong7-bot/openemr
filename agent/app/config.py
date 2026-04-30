@@ -1,0 +1,97 @@
+"""Centralized configuration loaded from environment variables.
+
+All callers should depend on `Settings` rather than reading os.environ directly,
+so the migration from Langfuse Cloud to self-hosted (and from client_credentials
+to authorization_code) is a single-file change.
+"""
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # --- Anthropic ---
+    anthropic_api_key: str = Field(default="", description="Anthropic API key")
+    anthropic_model: str = Field(
+        default="claude-sonnet-4-5",
+        description="Claude model ID. Sonnet 4.5 chosen for instruction-following + 200k context.",
+    )
+
+    # --- Langfuse ---
+    langfuse_public_key: str = Field(default="")
+    langfuse_secret_key: str = Field(default="")
+    langfuse_host: str = Field(
+        default="https://us.cloud.langfuse.com",
+        description="Langfuse host. Cloud for Early Submission; switch to self-hosted before real PHI.",
+    )
+
+    # --- OpenEMR ---
+    openemr_base_url: str = Field(default="", description="OpenEMR base URL, no trailing slash")
+    openemr_oauth_client_id: str = Field(default="")
+    openemr_oauth_client_secret: str = Field(default="")
+    openemr_site: str = Field(default="default", description="OpenEMR multi-tenant site name")
+    openemr_oauth_scopes: str = Field(
+        default=(
+            "api:fhir "
+            "system/Patient.read system/Encounter.read system/Observation.read "
+            "system/AllergyIntolerance.read system/MedicationRequest.read"
+        ),
+    )
+
+    # SMART Backend Services JWT auth.
+    openemr_jwt_kid: str = Field(default="", description="kid in the registered JWKS")
+    openemr_private_key_path: str = Field(
+        default="",
+        description="Path to the RSA private key (PEM) used to sign JWT assertions. "
+        "Used in local development. In production, prefer OPENEMR_PRIVATE_KEY_PEM.",
+    )
+    openemr_private_key_pem: str = Field(
+        default="",
+        description="Inline PEM-encoded RSA private key. Takes precedence over "
+        "OPENEMR_PRIVATE_KEY_PATH when set. Use this in Railway/production "
+        "where mounting a private file is awkward. Newlines may use literal "
+        "'\\n' which we will normalize.",
+    )
+
+    # --- Service ---
+    port: int = Field(default=8000)
+    log_level: str = Field(default="info")
+    demo_patient_pids: str = Field(default="")
+
+    @property
+    def langfuse_enabled(self) -> bool:
+        return bool(self.langfuse_public_key and self.langfuse_secret_key)
+
+    @property
+    def anthropic_enabled(self) -> bool:
+        return bool(self.anthropic_api_key)
+
+    @property
+    def openemr_enabled(self) -> bool:
+        # SMART Backend Services flow: needs base URL, client_id, kid, and
+        # either an inline PEM (production) or a readable private key path (dev).
+        return bool(
+            self.openemr_base_url
+            and self.openemr_oauth_client_id
+            and self.openemr_jwt_kid
+            and (self.openemr_private_key_pem or self.openemr_private_key_path)
+        )
+
+    @property
+    def demo_patient_pid_list(self) -> list[str]:
+        return [p.strip() for p in self.demo_patient_pids.split(",") if p.strip()]
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
