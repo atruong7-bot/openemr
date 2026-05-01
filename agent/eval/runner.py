@@ -1,16 +1,25 @@
 """Eval suite runner.
 
 Loads every case from `eval/cases/*.yaml`, runs each case against the agent
-(in-process — no HTTP needed), grades the result, and writes the report.
+(either in-process or via HTTP against a deployed instance), grades the
+result, and writes the report.
 
 Usage:
 
+    # In-process (default; uses the local Python agent against live OpenEMR)
     PYTHONPATH=. .venv/bin/python -m eval.runner
+
+    # Against a deployed agent URL
+    PYTHONPATH=. .venv/bin/python -m eval.runner \\
+        --remote https://agent-production-d866.up.railway.app
 
 Optional flags:
     --case <id>           Run only the case with this id
+    --remote <url>        Hit the agent's /chat endpoint at <url> instead of
+                          calling run_agent in-process. Use this to validate
+                          the deployed Railway service.
     --output-dir <path>   Where to write results (default eval/results/)
-    --no-flush            Skip Langfuse flush between cases (faster, may drop traces)
+    --no-flush            Skip Langfuse flush between cases (in-process only)
 
 Each case fires a real Anthropic call and real OpenEMR FHIR calls. Cost is
 bounded by case count × ~$0.01 per turn. With 10 cases, expect ~$0.10.
@@ -26,12 +35,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 
 from app.agent import tracing
 from app.agent.graph import run_agent
 from app.config import get_settings
 from eval.graders import GraderResult, grade
+
+REMOTE_TIMEOUT_SECONDS = 60.0
 
 CASES_DIR = Path(__file__).parent / "cases"
 RESULTS_DIR = Path(__file__).parent / "results"
@@ -54,8 +66,8 @@ def _load_cases(only_case: str | None = None) -> list[dict[str, Any]]:
     return cases
 
 
-async def _run_case(case: dict[str, Any]) -> dict[str, Any]:
-    """Run one case and return a record dict."""
+async def _run_case_inprocess(case: dict[str, Any]) -> dict[str, Any]:
+    """Run one case via run_agent() in-process. Default path."""
     started = time.monotonic()
     try:
         agent_result = await run_agent(
@@ -65,37 +77,91 @@ async def _run_case(case: dict[str, Any]) -> dict[str, Any]:
             eval_case_id=case["id"],
         )
     except Exception as exc:  # noqa: BLE001
-        return {
-            "id": case["id"],
-            "name": case.get("name"),
-            "passed": False,
-            "error": f"{type(exc).__name__}: {exc}",
-            "findings": [],
-            "reply": None,
-            "tool_calls": [],
-            "verification": None,
-            "trace_url": None,
-            "duration_ms": int((time.monotonic() - started) * 1000),
-        }
+        return _error_record(case, exc, started)
 
     duration_ms = int((time.monotonic() - started) * 1000)
     response_for_grading = {
         "reply": agent_result.reply,
         "tool_calls": [
-            {
-                "name": t.name,
-                "ok": t.ok,
-                "error": t.error,
-                "duration_ms": t.duration_ms,
-            }
+            {"name": t.name, "ok": t.ok, "error": t.error, "duration_ms": t.duration_ms}
             for t in agent_result.tool_calls
         ],
         "verification": agent_result.verification.to_dict() if agent_result.verification else {},
         "_observed_total_ms": duration_ms,
     }
-
     grader = grade(case.get("expectations") or {}, response_for_grading)
+    return _success_record(case, grader, response_for_grading, agent_result.reply, agent_result.trace_url, duration_ms)
 
+
+async def _run_case_remote(
+    case: dict[str, Any],
+    base_url: str,
+    http: httpx.AsyncClient,
+) -> dict[str, Any]:
+    """Run one case via HTTP POST to a deployed /chat endpoint."""
+    started = time.monotonic()
+    body: dict[str, Any] = {
+        "message": case["message"],
+        "session_id": f"eval-{case['id']}",
+    }
+    if case.get("patient_pid"):
+        body["patient_pid"] = case["patient_pid"]
+
+    try:
+        resp = await http.post(f"{base_url.rstrip('/')}/chat", json=body)
+    except httpx.HTTPError as exc:
+        return _error_record(case, exc, started)
+
+    duration_ms = int((time.monotonic() - started) * 1000)
+
+    if resp.status_code != 200:
+        return _error_record(
+            case,
+            RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}"),
+            started,
+        )
+
+    payload = resp.json()
+    response_for_grading = {
+        "reply": payload.get("reply"),
+        "tool_calls": payload.get("tool_calls") or [],
+        "verification": payload.get("verification") or {},
+        "_observed_total_ms": duration_ms,
+    }
+    grader = grade(case.get("expectations") or {}, response_for_grading)
+    return _success_record(
+        case,
+        grader,
+        response_for_grading,
+        payload.get("reply"),
+        payload.get("trace_url"),
+        duration_ms,
+    )
+
+
+def _error_record(case: dict[str, Any], exc: Exception, started: float) -> dict[str, Any]:
+    return {
+        "id": case["id"],
+        "name": case.get("name"),
+        "passed": False,
+        "error": f"{type(exc).__name__}: {exc}",
+        "findings": [],
+        "reply": None,
+        "tool_calls": [],
+        "verification": None,
+        "trace_url": None,
+        "duration_ms": int((time.monotonic() - started) * 1000),
+    }
+
+
+def _success_record(
+    case: dict[str, Any],
+    grader: GraderResult,
+    response_for_grading: dict[str, Any],
+    reply: str | None,
+    trace_url: str | None,
+    duration_ms: int,
+) -> dict[str, Any]:
     return {
         "id": case["id"],
         "name": case.get("name"),
@@ -104,10 +170,10 @@ async def _run_case(case: dict[str, Any]) -> dict[str, Any]:
         "message": case["message"],
         "passed": grader.passed,
         "findings": [f.to_dict() for f in grader.findings],
-        "reply": agent_result.reply,
+        "reply": reply,
         "tool_calls": response_for_grading["tool_calls"],
         "verification": response_for_grading["verification"],
-        "trace_url": agent_result.trace_url,
+        "trace_url": trace_url,
         "duration_ms": duration_ms,
     }
 
@@ -128,21 +194,26 @@ def _summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _write_report(records: list[dict[str, Any]], output_dir: Path) -> tuple[Path, Path]:
+def _write_report(
+    records: list[dict[str, Any]],
+    output_dir: Path,
+    *,
+    summary: dict[str, Any] | None = None,
+) -> tuple[Path, Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     json_path = output_dir / f"eval-{ts}.json"
     md_path = output_dir / f"eval-{ts}.md"
 
-    summary = _summarize(records)
+    summary_dict = summary or _summarize(records)
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "summary": summary,
+        "summary": summary_dict,
         "records": records,
     }
     json_path.write_text(json.dumps(payload, indent=2))
 
-    md = _render_markdown(records, summary)
+    md = _render_markdown(records, summary_dict)
     md_path.write_text(md)
     return json_path, md_path
 
@@ -203,11 +274,16 @@ def _render_markdown(records: list[dict[str, Any]], summary: dict[str, Any]) -> 
 
 async def main_async(args: argparse.Namespace) -> int:
     settings = get_settings()
-    if not settings.anthropic_enabled:
-        print("ERROR: ANTHROPIC_API_KEY is not set. Aborting.")
-        return 2
-    if not settings.openemr_enabled:
-        print("WARNING: OpenEMR is not configured. Cases that require live FHIR will fail.")
+    remote = args.remote
+    mode = "remote" if remote else "in-process"
+
+    if not remote:
+        # In-process needs full settings; remote only needs the URL.
+        if not settings.anthropic_enabled:
+            print("ERROR: ANTHROPIC_API_KEY is not set. Aborting.")
+            return 2
+        if not settings.openemr_enabled:
+            print("WARNING: OpenEMR is not configured. Cases that require live FHIR will fail.")
 
     cases = _load_cases(only_case=args.case)
     if not cases:
@@ -215,26 +291,41 @@ async def main_async(args: argparse.Namespace) -> int:
         return 3
 
     print(f"Loaded {len(cases)} case(s) from {CASES_DIR}")
+    print(f"Mode: {mode}{(' -> ' + remote) if remote else ''}")
     print()
 
     records: list[dict[str, Any]] = []
-    for idx, case in enumerate(cases, 1):
-        print(f"[{idx}/{len(cases)}] {case['id']}: {case.get('name', '')}")
-        record = await _run_case(case)
-        records.append(record)
-        marker = "PASS" if record.get("passed") else "FAIL"
-        print(f"          {marker}  ({record.get('duration_ms', 0)} ms, tools={[t['name'] for t in record.get('tool_calls') or []]})")
-        for f in record.get("findings") or []:
-            print(f"          - {f['severity']} {f['code']}: {f['message'][:140]}")
-        if not args.no_flush:
-            tracing.flush()
+    http_client: httpx.AsyncClient | None = None
+    if remote:
+        http_client = httpx.AsyncClient(timeout=REMOTE_TIMEOUT_SECONDS)
+
+    try:
+        for idx, case in enumerate(cases, 1):
+            print(f"[{idx}/{len(cases)}] {case['id']}: {case.get('name', '')}")
+            if remote:
+                record = await _run_case_remote(case, remote, http_client)
+            else:
+                record = await _run_case_inprocess(case)
+            records.append(record)
+            marker = "PASS" if record.get("passed") else "FAIL"
+            print(f"          {marker}  ({record.get('duration_ms', 0)} ms, tools={[t['name'] for t in record.get('tool_calls') or []]})")
+            for f in record.get("findings") or []:
+                print(f"          - {f['severity']} {f['code']}: {f['message'][:140]}")
+            if not args.no_flush and not remote:
+                tracing.flush()
+    finally:
+        if http_client is not None:
+            await http_client.aclose()
 
     print()
     summary = _summarize(records)
+    summary["mode"] = mode
+    if remote:
+        summary["remote"] = remote
     print(f"Summary: {summary['passed']}/{summary['total']} passed ({summary['pass_rate']*100:.0f}%) "
-          f"avg {summary['avg_duration_ms']} ms")
+          f"avg {summary['avg_duration_ms']} ms ({mode})")
 
-    json_path, md_path = _write_report(records, Path(args.output_dir))
+    json_path, md_path = _write_report(records, Path(args.output_dir), summary=summary)
     print(f"Wrote {json_path}")
     print(f"Wrote {md_path}")
 
@@ -245,6 +336,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Clinical Co-Pilot eval runner")
     parser.add_argument("--case", default=None, help="Run only the case with this id")
     parser.add_argument(
+        "--remote",
+        default=None,
+        help="Hit the deployed agent's /chat at this URL instead of running in-process.",
+    )
+    parser.add_argument(
         "--output-dir",
         default=str(RESULTS_DIR),
         help="Where to write results (default eval/results/)",
@@ -252,7 +348,7 @@ def main() -> int:
     parser.add_argument(
         "--no-flush",
         action="store_true",
-        help="Skip Langfuse flush between cases",
+        help="Skip Langfuse flush between cases (in-process only)",
     )
     args = parser.parse_args()
     return asyncio.run(main_async(args))

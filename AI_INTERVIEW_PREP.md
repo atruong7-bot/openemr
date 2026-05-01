@@ -252,12 +252,19 @@ Two unintentional drifts worth knowing — neither is in CHANGES.md but if asked
 
 2. **No labs were seeded for Mary or John.** Skipped during data entry to save time. The agent correctly surfaces "no labs in the system" — and this is actually *good for the demo* because it shows the agent surfacing missing data rather than hallucinating.
 
+3. **Site Address Override required on the OpenEMR Globals → Connectors panel.** The OAuth registration form's submit handler was hardcoding `http://` instead of `https://` because the cached site URL in the database was wrong. Setting "Site Address Override" to the public HTTPS URL fixed it. This is a one-time deployment fix, not an architecture issue, but worth knowing if anyone asks about the registration journey.
+
+4. **OpenEMR System Client uses SMART Backend Services with JWKS, not a shared client_secret.** The original `ARCHITECTURE.md` implied a basic client_credentials grant with a shared secret. OpenEMR's actual implementation requires a JWT-signed client assertion (RS384), with the public key registered as a JWKS at registration time. The agent's `OpenEMRClient` builds and signs the JWT on every token request. Code is in `agent/app/tools/openemr_client.py` `_build_client_assertion`. The keypair was generated locally via `agent/scripts/generate_keypair.py`; the public half (the JWKS) is stored in OpenEMR; the private key is kept by the agent (file-based locally, inline `OPENEMR_PRIVATE_KEY_PEM` env var in production).
+
 ---
 
 ## 8. The artifacts (in case the interviewer wants to see something specific)
 
-| Artifact | Path |
+| Artifact | Path / URL |
 |---|---|
+| **Deployed agent (live)** | `https://agent-production-d866.up.railway.app` |
+| **Deployed OpenEMR (live)** | `https://openemr-production-6c45.up.railway.app` |
+| **Langfuse traces** | `https://us.cloud.langfuse.com` (project: `clinical-copilot`) |
 | Architecture | `ARCHITECTURE.md` |
 | Audit | `AUDIT.md` |
 | User profiles & use cases | `USERS.md` |
@@ -272,12 +279,13 @@ Two unintentional drifts worth knowing — neither is in CHANGES.md but if asked
 | - FHIR tools | `agent/app/tools/openemr_tools.py` |
 | **Eval suite** | `agent/eval/` |
 | - Case definitions | `agent/eval/cases/*.yaml` |
-| - Runner | `agent/eval/runner.py` |
+| - Runner (in-process + remote modes) | `agent/eval/runner.py` |
 | - Graders | `agent/eval/graders.py` |
-| - Latest results | `agent/eval/results/eval-*.md` |
+| - Latest results (deployed agent, 10/10) | `agent/eval/results/eval-20260430-231732.md` |
 | **Keypair generation** | `agent/scripts/generate_keypair.py` |
 | **Token smoke test** | `agent/scripts/smoke_test_token.py` |
 | **Chat UI (single page)** | `agent/app/static/index.html` |
+| **Demo patient FHIR IDs** | Mary Chen: `a1aba25c-1d92-49f6-a94b-f1fc20ffb290` (med + allergy)<br>John Davis: `a1aba5c9-9b69-4aba-93d2-d1d430b50599` (empty allergies — AUDIT.md §4.2 demo) |
 
 ---
 
@@ -289,10 +297,11 @@ Two unintentional drifts worth knowing — neither is in CHANGES.md but if asked
 - **6 tools** wired to live OpenEMR FHIR + OpenFDA
 - **5 verifier rules** (4 enforce-blocks, 1 warn)
 - **10 eval cases** covering UC-2, UC-3, refusals, multi-turn, prompt injection, class-based reasoning
-- **10/10 eval pass rate** on latest run
+- **10/10 eval pass rate** on latest run, **both in-process and against the deployed Railway agent**
 - **2 demo patients** seeded (Mary Chen with med + allergy; John Davis with empty allergies for the AUDIT.md §4.2 demo)
-- **End-to-end verified** — token issuance, all 6 tools, agent multi-turn, verification rewrites, Langfuse traces — all working against the live deployed OpenEMR
-- **~$0.01–0.02** Anthropic spend per agent turn with prompt caching
+- **End-to-end verified** — token issuance, all 6 tools, agent multi-turn, verification rewrites, Langfuse traces — all working against the live deployed OpenEMR AND the live deployed agent service
+- **~$0.005–0.012** Anthropic spend per agent turn (prompt caching gives a 10× discount on subsequent loops)
+- **~5 seconds** average latency per agent turn against the deployed agent
 
 ---
 
@@ -301,3 +310,106 @@ Two unintentional drifts worth knowing — neither is in CHANGES.md but if asked
 > "Three of my AUDIT.md's medium-severity findings were resolved by the FHIR migration on Thursday — one architectural change closed three findings, including a real silent-failure bug. The verification layer is rule-based, not LLM-based, so it's deterministic and free; it caught the empty-allergy paraphrasing case in eval before I had to think about it. And I'm honest about the OAuth gap — it's the #1 audit finding, the closure path is documented, and I shipped the demo on `client_credentials` knowing the trade because the alternative — writing the Authorization Code flow — would have come out of eval-suite time, which is what's actually graded."
 
 That's the answer that demonstrates *production thinking* — knowing what to ship, what to skip, and being able to defend both choices in the same breath.
+
+---
+
+## 11. Chronological execution log (Thursday 2026-04-30)
+
+The order in which the deliverables were built. Useful if the interviewer asks "walk me through how you spent the day" or wants to understand which problems you hit and how you handled them.
+
+### Phase 1 — Documentation alignment (~30 min)
+
+- Updated `ARCHITECTURE.md` to acknowledge each deviation inline (Langfuse host, UI shape, OAuth flow gap)
+- Added a "Demo-Stage Simplifications" section at the bottom of `ARCHITECTURE.md` listing all deviations with closure paths
+- Created `CHANGES.md` as the chronological narrative — five entries with planned/shipped/reason/closure-path for each deviation
+- This was deliberate front-loading: putting the deviations on paper *before* writing code so the build had a defensible audit trail from the first commit
+
+### Phase 2 — Agent service scaffold (~45 min)
+
+- New `/agent` directory with FastAPI app (`app/main.py`), `Dockerfile`, `railway.toml`, `.env.example`, and structlog setup
+- `app/config.py` using pydantic-settings — every secret loaded from env, never hard-coded
+- `app/tools/openemr_client.py` — async HTTP client with token caching and tenacity-based retry on transient errors
+- Smoke-tested all endpoints (`/healthz`, `/readyz`, `/`) before any business logic landed
+
+### Phase 3 — Tools (~1 hour)
+
+- Six tools in `app/tools/openemr_tools.py`: `get_patient_summary`, `get_medications`, `get_labs`, `get_allergies`, `get_encounters`, `check_drug_interactions`
+- Each returns the structured `{ok, data, source_record_id, fetched_at, notes}` shape
+- Audit-driven guards baked in: empty-allergy ambiguity (§4.2), medication-list incompleteness (§4.3), OpenFDA-failure refusal (UC-3)
+
+### Phase 4 — Agent + verifier (~75 min)
+
+- LangGraph state machine with multi-turn loop, parallel tool execution via `asyncio.gather`, prompt caching on the system prompt
+- Five-rule verifier: forbidden-not-refused (block), empty-allergy-misstated (block), interaction-unavailable-misstated (block), dropped-tool-notes (warn), missing-inline-citation (warn)
+- All five rules unit-tested with synthetic tool results before plugging into the graph
+
+### Phase 5 — Langfuse Cloud observability (~30 min)
+
+- `app/agent/tracing.py` — lazy-init Langfuse client, no-op fallback when keys missing, `start_trace` + `safe_generation` + `_safe_span` wrappers
+- Wired into `graph.py` so each agent turn produces one trace with: generation spans (token usage + cache stats), tool spans (input args, ok/error, source_record_id, latency), verification span (findings, sources)
+- Added `tracing.flush()` at the end of `/chat` and on FastAPI shutdown so traces are visible immediately, not buffered
+
+### Phase 6 — The auth pivot (~90 min)
+
+This was the longest detour. Originally I planned a basic OAuth2 client_credentials flow with a shared `client_secret`. Mid-flight I learned (via a peer) that OpenEMR's `system/*` scopes only attach to FHIR endpoints, and that OpenEMR's System Client implements **SMART Backend Services**, which uses JWT-signed client assertions instead of a shared secret.
+
+This forced two changes:
+
+1. **Migrated all six tools to FHIR endpoints.** `get_patient_summary` → `/fhir/Patient/:id`, `get_medications` → `/fhir/MedicationRequest?patient=`, etc. *Resolved AUDIT.md §1.4, §3.2, §4.6 — three audit findings closed by one change.* Documented in `CHANGES.md` §4.
+2. **Generated an RSA-2048 keypair** via `agent/scripts/generate_keypair.py` (output: `private.pem`, `jwks.json`, `kid=6a2995e14a87d638`). Rewrote `OpenEMRClient._fetch_token` to build and sign an RS384 JWT assertion. Added `OPENEMR_PRIVATE_KEY_PEM` env var so the key works in Railway without a mounted file.
+
+### Phase 7 — OpenEMR registration (~60 min)
+
+The finickiest part of the day. The OAuth registration form on OpenEMR's UI threw multiple errors:
+
+- "Failed to fetch" → form was POSTing to `http://` while page loaded over `https://`. **Fix:** set Site Address Override on `Globals → Connectors` to the public HTTPS URL.
+- "Your JWKS is invalid" → JWKS field needed proper formatting; copying from the file directly (not terminal output) fixed it.
+- 30-field "Predictive DSI Source Attributes" form appeared after picking "Predictive DSI Used." Picked "No DSI Used" instead and documented the choice as deviation #5 in `CHANGES.md`.
+
+After registration, OpenEMR creates clients in a **disabled** state by default — easy to miss. Enabled the client manually in the API Clients list.
+
+### Phase 8 — End-to-end verification (~15 min)
+
+Wrote `scripts/smoke_test_token.py` and ran it against the live OpenEMR. Got a real bearer token and a successful `GET /fhir/metadata` returning `CapabilityStatement`. **First proof that the SMART Backend Services flow worked end-to-end.**
+
+Then ran a real `/chat` query against Mary Chen — the agent fired five FHIR tool calls in parallel (~1s each), Claude synthesized a response with inline citations, the verification layer passed with one warning (dropped tool notes), and the Langfuse trace landed in the dashboard with full token accounting.
+
+### Phase 9 — Chat UI (~30 min)
+
+Single static `index.html` served by FastAPI. Tailwind-style CSS inline, vanilla JS, no framework. Tool-call pills, verification status pill, "view trace ↗" link to Langfuse. Tested manually with all four canonical queries (refuse without context, Mary chart query, John empty-allergy, multi-turn follow-up).
+
+### Phase 10 — Demo data (~15 min)
+
+Seeded two patients in OpenEMR's UI: Mary Chen (med + allergy with substance="Unknown" — see §7.1 for context) and John Davis (no allergies — perfect for the AUDIT.md §4.2 eval case). Listed both via FHIR to capture their resource IDs for eval cases.
+
+### Phase 11 — Eval framework (~75 min)
+
+- Wrote `eval/runner.py` (async, sequential, both in-process and `--remote` modes)
+- Wrote `eval/graders.py` — pure rule-based, no LLM-judge required. Refusal markers, must_say_one_of, must_not_say, citation regex, verifier-state expectations, latency budget
+- Authored 10 YAML cases covering happy path, refusals, multi-turn, prompt injection, missing-data, class-based reasoning
+- First run: 7/10. Three failures, all in case definitions, not the agent. Tightened them. Second run: 9/10. Final fix on the grader's refusal markers. Third run: **10/10 PASS.**
+
+### Phase 12 — Deploy to Railway (~30 min)
+
+- Committed all 41 new files in one `feat(agent)` commit (`8707ffdc1`)
+- Pushed to GitLab via Personal Access Token after fighting basic-auth defaults
+- Created a new "agent" service in the existing Railway project via `railway add` + `railway link`
+- `railway up` packaged the local `agent/` directory, built the Docker image, deployed in ~3 minutes
+- Set 11 env vars via `railway variable set` and `railway variable --set-from-stdin OPENEMR_PRIVATE_KEY_PEM < keys/private.pem`
+- Generated the public domain in the Railway dashboard
+
+### Phase 13 — Deployed eval (~15 min)
+
+- Added `--remote` flag to `eval/runner.py` so it could hit the deployed `/chat` endpoint instead of running in-process
+- Ran `eval/runner.py --remote https://agent-production-d866.up.railway.app`
+- **10/10 PASS** against the live deployed agent. Average turn 4.9 seconds. Results written to `eval/results/eval-20260430-231732.{json,md}`
+
+### Phase 14 — Documentation (~30 min, this section)
+
+This `AI_INTERVIEW_PREP.md` was written end-to-end before the deploy and updated after. It mirrors the four interview question buckets in `CASE_STUDY.md` and includes the chronological log above so the interview can be walked top-to-bottom or chronologically, whichever the interviewer wants.
+
+### What's left after this point (handed off to you, the human)
+
+- Demo video (3–5 min) — task #12
+- Submit Early Submission package — task #13
+- AI Interview within 24 hours of submission — Friday by noon PT

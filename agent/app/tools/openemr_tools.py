@@ -134,17 +134,48 @@ def _first_or_none(seq):
 
 
 def _coding_display(codeable_concept):
-    """Return the human-readable label of a FHIR CodeableConcept."""
+    """Return the human-readable label of a FHIR CodeableConcept.
+
+    Falls through `data-absent-reason` codings — these are FHIR's way of saying
+    "we have no coded value." The narrative text or sibling text fields usually
+    have the actual label.
+    """
     if not isinstance(codeable_concept, dict):
         return None
     if codeable_concept.get("text"):
         return codeable_concept["text"]
     codings = codeable_concept.get("coding")
     if isinstance(codings, list) and codings:
-        first = codings[0]
-        if isinstance(first, dict):
-            return first.get("display") or first.get("code")
+        for c in codings:
+            if not isinstance(c, dict):
+                continue
+            system = c.get("system") or ""
+            # Skip data-absent-reason placeholders; caller should fall back.
+            if "data-absent-reason" in system:
+                continue
+            display = c.get("display") or c.get("code")
+            if display:
+                return display
     return None
+
+
+def _narrative_text(resource: dict[str, Any]) -> str | None:
+    """Pull a plain-text label out of a FHIR resource's `text.div` (HTML
+    narrative). OpenEMR sometimes stores the human-readable label here when
+    no coded value is available.
+    """
+    if not isinstance(resource, dict):
+        return None
+    text = resource.get("text")
+    if not isinstance(text, dict):
+        return None
+    div = text.get("div")
+    if not isinstance(div, str) or not div:
+        return None
+    # Strip HTML tags very crudely; FHIR narrative is XHTML so simple regex is fine.
+    import re as _re
+    stripped = _re.sub(r"<[^>]+>", "", div).strip()
+    return stripped or None
 
 
 def _human_name(name_array) -> dict[str, str | None]:
@@ -427,10 +458,15 @@ async def get_allergies(patient_identifier: str) -> dict[str, Any]:
                         }
                     )
 
+            substance = _coding_display(r.get("code"))
+            if not substance:
+                # Fall back to the FHIR narrative text. OpenEMR puts the human-
+                # readable substance label here when no coded value is attached.
+                substance = _narrative_text(r)
             allergies.append(
                 {
                     "id": r.get("id"),
-                    "substance": _coding_display(r.get("code")),
+                    "substance": substance,
                     "category": r.get("category"),
                     "criticality": r.get("criticality"),
                     "clinical_status": _coding_display(r.get("clinicalStatus")),
