@@ -54,6 +54,20 @@ if (empty($userId)) {
     exit;
 }
 
+// FHIR endpoints address patients by UUID, not the integer pid. Resolve here
+// so the agent gets a UUID it can use directly. UuidRegistry stores UUIDs as
+// BINARY(16); BIN_TO_UUID(uuid, 1) returns the canonical 8-4-4-4-12 string.
+$row = sqlQueryNoLog(
+    "SELECT BIN_TO_UUID(uuid, 1) AS uuid FROM patient_data WHERE pid = ? LIMIT 1",
+    [$pid]
+);
+$patientUuid = $row['uuid'] ?? null;
+if (empty($patientUuid)) {
+    http_response_code(404);
+    echo json_encode(['error' => 'patient_uuid_not_found']);
+    exit;
+}
+
 $secret = getenv('AGENT_SHARED_SECRET') ?: '';
 $agentUrl = rtrim((string) (getenv('AGENT_BASE_URL') ?: ''), '/');
 if ($secret === '' || $agentUrl === '') {
@@ -70,7 +84,9 @@ if ($ttl < 60 || $ttl > 3600) {
 
 $claims = [
     'user' => (string) $userId,
-    'pid'  => (string) $pid,
+    // 'pid' carries the FHIR UUID — the agent's tools pass this directly to
+    // /apis/default/fhir/Patient/{id} and friends, which require UUID format.
+    'pid'  => (string) $patientUuid,
     'exp'  => time() + $ttl,
 ];
 $payload = json_encode($claims, JSON_UNESCAPED_SLASHES);
@@ -83,5 +99,5 @@ echo json_encode([
     'token'     => $token,
     'exp'       => $claims['exp'],
     'agent_url' => $agentUrl,
-    'pid'       => (string) $pid,
+    'pid'       => (string) $patientUuid,
 ]);
