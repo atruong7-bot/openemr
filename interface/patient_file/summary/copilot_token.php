@@ -55,33 +55,40 @@ if (empty($userId)) {
     exit;
 }
 
-// FHIR endpoints address patients by UUID, not the integer pid. Resolve here
-// so the agent gets a UUID it can use directly. UuidRegistry stores UUIDs as
-// BINARY(16); BIN_TO_UUID(uuid, 1) returns the canonical 8-4-4-4-12 string.
-$row = sqlQueryNoLog(
-    "SELECT BIN_TO_UUID(uuid, 1) AS uuid FROM patient_data WHERE pid = ? LIMIT 1",
-    [$pid]
-);
-$patientUuid = $row['uuid'] ?? null;
+// FHIR endpoints address patients by UUID, not the integer pid. Use
+// UuidRegistry::uuidToString — the same helper FHIR controllers use — so the
+// produced string matches what /apis/default/fhir/Patient/{id} expects.
+// Raw MySQL BIN_TO_UUID() with the swap-flag scrambles ramsey/uuid v4 bytes
+// and produces a UUID that does not resolve in the FHIR layer.
+$resolveUuid = static function (int $pid): ?string {
+    $row = sqlQueryNoLog("SELECT uuid FROM patient_data WHERE pid = ? LIMIT 1", [$pid]);
+    if (empty($row['uuid'])) {
+        return null;
+    }
+    try {
+        $str = UuidRegistry::uuidToString($row['uuid']);
+        return ($str === '00000000-0000-0000-0000-000000000000') ? null : $str;
+    } catch (\Throwable $e) {
+        error_log('copilot_token: uuidToString failed: ' . $e->getMessage());
+        return null;
+    }
+};
+
+$patientUuid = $resolveUuid((int) $pid);
 
 // If the patient predates the UUID rollout (or was created via a path that
 // skipped the Service layer), the uuid column is NULL. Have UuidRegistry
-// generate one — same code path the FHIR controllers use, so the resulting
-// UUID will resolve cleanly via /apis/default/fhir/Patient/{uuid}.
-if (empty($patientUuid) || $patientUuid === '00000000-0000-0000-0000-000000000000') {
+// generate one — same code path the FHIR controllers use.
+if ($patientUuid === null) {
     try {
         (new UuidRegistry(['table_name' => 'patient_data']))->createMissingUuids();
-        $row = sqlQueryNoLog(
-            "SELECT BIN_TO_UUID(uuid, 1) AS uuid FROM patient_data WHERE pid = ? LIMIT 1",
-            [$pid]
-        );
-        $patientUuid = $row['uuid'] ?? null;
+        $patientUuid = $resolveUuid((int) $pid);
     } catch (\Throwable $e) {
         error_log('copilot_token: UuidRegistry::createMissingUuids failed: ' . $e->getMessage());
     }
 }
 
-if (empty($patientUuid) || $patientUuid === '00000000-0000-0000-0000-000000000000') {
+if ($patientUuid === null) {
     http_response_code(404);
     echo json_encode(['error' => 'patient_uuid_not_found']);
     exit;
