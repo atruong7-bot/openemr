@@ -1,0 +1,58 @@
+# What NOT to upload to Railway during `railway up`.
+# This is the OpenEMR service — the agent/ directory is a separate Railway
+# service and doesn't belong in this upload either.
+
+# VCS — the biggest offender (~600MB)
+.git/
+.gitignore
+.gitattributes
+
+# Massive documentation tree (~150MB)
+Documentation/
+
+# The agent service has its own deploy. Leading slash anchors the pattern
+# to the project root — without it, the inner `app/agent/` LangGraph
+# subdirectory would also be filtered and `railway up` from agent/ would
+# ship a broken container.
+/agent/
+
+# Build outputs and dependencies (Composer/npm install during container build)
+vendor/
+node_modules/
+public/assets/
+public/themes/
+
+# Tests + dev tooling — not used at runtime
+tests/
+docker/
+.github/
+.idea/
+.vscode/
+.vscode-oss/
+nbproject/
+.devcontainer/
+
+# Caches
+__pycache__/
+.phpunit.result.cache
+.pytest_cache/
+coverage/
+htmlcov/
+.coverage
+.mypy_cache/
+.ruff_cache/
+tmp-phpstan/
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Local env / logs
+.env
+.env.local
+logs/
+
+# Temp + worktree state
+.worktrees.json
