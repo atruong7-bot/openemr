@@ -25,6 +25,7 @@ require_once(__DIR__ . "/../../globals.php");
 
 use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Common\Session\SessionWrapperFactory;
+use OpenEMR\Common\Uuid\UuidRegistry;
 
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
@@ -62,7 +63,25 @@ $row = sqlQueryNoLog(
     [$pid]
 );
 $patientUuid = $row['uuid'] ?? null;
-if (empty($patientUuid)) {
+
+// If the patient predates the UUID rollout (or was created via a path that
+// skipped the Service layer), the uuid column is NULL. Have UuidRegistry
+// generate one — same code path the FHIR controllers use, so the resulting
+// UUID will resolve cleanly via /apis/default/fhir/Patient/{uuid}.
+if (empty($patientUuid) || $patientUuid === '00000000-0000-0000-0000-000000000000') {
+    try {
+        (new UuidRegistry(['table_name' => 'patient_data']))->createMissingUuids();
+        $row = sqlQueryNoLog(
+            "SELECT BIN_TO_UUID(uuid, 1) AS uuid FROM patient_data WHERE pid = ? LIMIT 1",
+            [$pid]
+        );
+        $patientUuid = $row['uuid'] ?? null;
+    } catch (\Throwable $e) {
+        error_log('copilot_token: UuidRegistry::createMissingUuids failed: ' . $e->getMessage());
+    }
+}
+
+if (empty($patientUuid) || $patientUuid === '00000000-0000-0000-0000-000000000000') {
     http_response_code(404);
     echo json_encode(['error' => 'patient_uuid_not_found']);
     exit;
