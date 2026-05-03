@@ -68,6 +68,31 @@ class Settings(BaseSettings):
     log_level: str = Field(default="info")
     demo_patient_pids: str = Field(default="")
 
+    # --- Embed auth (HMAC token minted by OpenEMR, verified by /chat) ---
+    agent_shared_secret: str = Field(
+        default="",
+        description="Shared secret used to HMAC-sign embed tokens minted by OpenEMR. "
+        "Must match AGENT_SHARED_SECRET set on the OpenEMR service. "
+        "When empty, /chat fails closed for embedded clients.",
+    )
+    embed_token_max_age_seconds: int = Field(
+        default=900,
+        description="Max age of an embed token before /chat rejects it (default 15 min).",
+    )
+    allowed_embed_origins: str = Field(
+        default="",
+        description="Comma-separated list of OpenEMR origins allowed to embed the agent UI "
+        "(used for CORS). Example: 'https://openemr-production-6c45.up.railway.app'.",
+    )
+
+    @property
+    def allowed_embed_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.allowed_embed_origins.split(",") if o.strip()]
+
+    @property
+    def embed_auth_enabled(self) -> bool:
+        return bool(self.agent_shared_secret)
+
     @property
     def langfuse_enabled(self) -> bool:
         return bool(self.langfuse_public_key and self.langfuse_secret_key)

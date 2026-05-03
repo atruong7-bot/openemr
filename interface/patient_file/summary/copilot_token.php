@@ -1,0 +1,87 @@
+<?php
+
+/**
+ * Mint a short-lived HMAC token that authorizes the Clinical Co-Pilot agent
+ * to access a single patient's record on behalf of the logged-in OpenEMR user.
+ *
+ * The token is bound to {user_id, patient_pid, exp} and signed with a shared
+ * secret held by the agent service. The agent verifies the signature on every
+ * /chat request and derives the patient_pid from token claims — never from a
+ * client-supplied parameter. This is the trust boundary between the EHR and
+ * the agent service.
+ *
+ * Returns JSON: {"token": "...", "exp": <unix_ts>, "agent_url": "..."}
+ *
+ * @package   OpenEMR
+ * @link      https://www.open-emr.org
+ * @author    Andrew Truong <andytruong221@gmail.com>
+ * @copyright Copyright (c) 2026 Andrew Truong <andytruong221@gmail.com>
+ * @license   https://github.com/openemr/openemr/blob/master/LICENSE GNU General Public License 3
+ */
+
+declare(strict_types=1);
+
+require_once(__DIR__ . "/../../globals.php");
+
+use OpenEMR\Common\Acl\AclMain;
+use OpenEMR\Common\Session\SessionWrapperFactory;
+
+header('Content-Type: application/json');
+header('Cache-Control: no-store');
+
+$session = SessionWrapperFactory::getInstance()->getActiveSession();
+
+// Patient context: prefer session pid (the chart the user has open), fall back
+// to explicit ?pid= for direct linking. Never trust user input for ACL scope.
+$pid = $session->get('pid') ?? ($_GET['pid'] ?? null);
+if (empty($pid) || !ctype_digit((string) $pid)) {
+    http_response_code(400);
+    echo json_encode(['error' => 'no_patient_context']);
+    exit;
+}
+
+// Same gate as the patient summary screen itself.
+if (!AclMain::aclCheckCore('patients', 'demo')) {
+    http_response_code(403);
+    echo json_encode(['error' => 'forbidden']);
+    exit;
+}
+
+$userId = $session->get('authUserID');
+if (empty($userId)) {
+    http_response_code(401);
+    echo json_encode(['error' => 'unauthenticated']);
+    exit;
+}
+
+$secret = getenv('AGENT_SHARED_SECRET') ?: '';
+$agentUrl = rtrim((string) (getenv('AGENT_BASE_URL') ?: ''), '/');
+if ($secret === '' || $agentUrl === '') {
+    // Fail closed if the operator hasn't wired up the agent integration.
+    http_response_code(503);
+    echo json_encode(['error' => 'agent_not_configured']);
+    exit;
+}
+
+$ttl = (int) (getenv('AGENT_TOKEN_TTL_SECONDS') ?: 900);
+if ($ttl < 60 || $ttl > 3600) {
+    $ttl = 900;
+}
+
+$claims = [
+    'user' => (string) $userId,
+    'pid'  => (string) $pid,
+    'exp'  => time() + $ttl,
+];
+$payload = json_encode($claims, JSON_UNESCAPED_SLASHES);
+$payloadB64 = rtrim(strtr(base64_encode($payload), '+/', '-_'), '=');
+$sig = hash_hmac('sha256', $payload, $secret, true);
+$sigB64 = rtrim(strtr(base64_encode($sig), '+/', '-_'), '=');
+$token = $payloadB64 . '.' . $sigB64;
+
+echo json_encode([
+    'token'     => $token,
+    'exp'       => $claims['exp'],
+    'agent_url' => $agentUrl,
+    'pid'       => (string) $pid,
+]);

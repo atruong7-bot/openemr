@@ -1085,6 +1085,16 @@ $oemr_ui = new OemrUI($arrOeUiSettings);
         ?>
         <div class="main mb-1">
             <!-- start main content div -->
+            <?php
+            // Clinical Co-Pilot embedded panel. Self-contained partial; failures
+            // here must not break the rest of the patient summary (see case study
+            // Failure Modes: graceful degradation is not optional).
+            try {
+                include(__DIR__ . "/copilot_panel.php");
+            } catch (\Throwable $copilotPanelError) {
+                error_log("copilot_panel render failed: " . $copilotPanelError->getMessage());
+            }
+            ?>
             <div class="row">
                 <?php
                 $t = $twig->getTwig();

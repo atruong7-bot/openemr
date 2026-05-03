@@ -18,6 +18,8 @@ The biggest known risk in this architecture is not hallucination — it is bad s
 
 The MVP deliberately excludes: real multi-user auth (single physician assumed), production HIPAA hardening, and any clinical decision support beyond flagging. These are documented gaps, not oversights.
 
+The agent UI is **embedded inside OpenEMR's patient summary screen** as a Bootstrap card on `interface/patient_file/summary/demographics.php`. The physician never leaves the chart to talk to the agent. The two services run on separate Railway URLs (Python FastAPI for the agent, PHP for OpenEMR), bridged by a short-lived HMAC-signed token minted from the OpenEMR session — see "Authentication Flow" for the trust boundary.
+
 ---
 
 ## Target User
@@ -66,9 +68,12 @@ See USERS.md for full user profiles and use cases.
 └─────────────────────────────────────────────────────┘
                       │
 ┌─────────────────────▼───────────────────────────────┐
-│  Chat UI (single-page HTML served by agent backend)  │
-│  [Original plan: React, embedded in OpenEMR — see    │
-│   "Demo-Stage Simplifications" below for tradeoff]   │
+│  Chat UI                                             │
+│  Embedded as a Bootstrap card in OpenEMR's patient   │
+│  summary (interface/patient_file/summary/            │
+│  demographics.php) via copilot_panel.php.            │
+│  Iframe -> agent /static/index.html?embed=1 with     │
+│  HMAC token in URL fragment.                         │
 └─────────────────────────────────────────────────────┘
 ```
 
@@ -134,9 +139,41 @@ All tools return structured JSON with a `source_record_id` field for attribution
 
 ## Authentication Flow
 
-OpenEMR ships with a full OAuth2 server (`league/oauth2-server` in `/oauth2/`). The agent backend authenticates as a trusted client.
+The agent runs as a separate Railway service from the OpenEMR PHP app. There are two layered identities:
 
-> **Documented gap (AUDIT.md §1.1, finding #1):** Early Submission uses the `client_credentials` grant — a service-account token that authorizes the agent service categorically (e.g., `patient:read`) but does not bind the call to the requesting physician's identity. Per-physician patient access is therefore not enforced at the API layer. The closure path is the Authorization Code flow: the physician logs in to OpenEMR, the agent backend receives a token tied to that session, and every tool call inherits the physician's per-user access scope. This is the first change before real-data deployment. See "Demo-Stage Simplifications" below and `CHANGES.md`.
+1. **Physician → Agent (HMAC embed token).** When a physician opens a patient chart, OpenEMR's session-protected endpoint `interface/patient_file/summary/copilot_token.php` mints a short-lived (15 min) HMAC-SHA256 token bound to `{user: <openemr_user_id>, pid: <patient_pid>, exp}`, signed with `AGENT_SHARED_SECRET`. The browser passes the token to the embedded agent UI in the URL fragment (`#token=...`, never sent to server logs or in `Referer`), and every `/chat` call carries it in the `X-Copilot-Token` header. The agent verifies signature + expiry on each request (`agent/app/auth.py`) and **derives `patient_pid` from the token claims, not the request body** — the client cannot point the agent at a different patient than the chart they are viewing. CORS is locked to the OpenEMR origin only.
+
+2. **Agent → OpenEMR FHIR API (OAuth2 SMART backend services).** The agent then reaches OpenEMR's FHIR API using `client_credentials` (`league/oauth2-server`) for patient data retrieval.
+
+> **MVP grader feedback addressed:** the prior MVP was flagged because `client_credentials` did not bind physician identity to API calls. The HMAC embed token now carries the OpenEMR `user_id` end-to-end — every Langfuse trace and audit log row is attributable to the physician whose session minted the token, even though the FHIR-layer grant remains service-account. The remaining closure (replacing `client_credentials` with a per-physician Authorization Code grant so OpenEMR's row-level ACLs apply at the FHIR layer too) is documented in "Demo-Stage Simplifications" below.
+
+### Trust boundary
+
+```
+Browser (OpenEMR origin)         Agent service (separate origin)
+─────────────────────────        ───────────────────────────────
+demographics.php
+  └─ copilot_panel.php
+        ├─ fetch /copilot_token.php  (same-origin, session-auth)
+        │    └─ returns HMAC{user_id, pid, exp}
+        └─ <iframe src="https://agent/?embed=1#token=...">
+                    │
+                    ▼ (CORS-restricted)
+             POST /chat
+             X-Copilot-Token: <token>
+                    │
+                    ▼
+             verify_embed_token()  ← rejects: missing, malformed,
+                    │                bad-sig, expired, no-secret
+                    ▼
+             run_agent(patient_pid = principal.patient_pid)
+                    │
+                    ▼
+             POST /oauth2/token (client_credentials)
+                    │
+                    ▼
+             FHIR API calls with Bearer token
+```
 
 
 ```

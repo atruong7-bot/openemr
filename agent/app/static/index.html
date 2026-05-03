@@ -204,15 +204,13 @@
   </style>
 </head>
 <body>
-  <header>
+  <header id="app-header">
     <h1>Clinical Co-Pilot</h1>
     <span class="meta">OpenEMR Early Submission · synthetic data only</span>
   </header>
 
   <main>
-    <div class="controls">
-      <label>Patient FHIR ID</label>
-      <input id="patient-id" type="text" placeholder="e.g. abc-123-... (optional)" />
+    <div class="controls" id="standalone-controls">
       <button class="clear" id="clear-btn" title="Start a new conversation">New session</button>
     </div>
 
@@ -238,7 +236,24 @@
       const input = document.getElementById('input');
       const sendBtn = document.getElementById('send-btn');
       const clearBtn = document.getElementById('clear-btn');
-      const patientIdInput = document.getElementById('patient-id');
+      const headerEl = document.getElementById('app-header');
+      const standaloneControls = document.getElementById('standalone-controls');
+
+      // Embed mode: when launched from inside OpenEMR via copilot_panel.php,
+      // the URL is /?embed=1#token=<hmac-token>. The token carries the
+      // authenticated user_id and patient_pid as signed claims; the client
+      // never picks the patient itself. Reading from the hash keeps the
+      // token out of server logs and Referer headers.
+      const params = new URLSearchParams(window.location.search);
+      const isEmbedded = params.get('embed') === '1';
+      const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+      const embedToken = hashParams.get('token');
+
+      if (isEmbedded) {
+        if (headerEl) headerEl.style.display = 'none';
+        if (standaloneControls) standaloneControls.style.display = 'none';
+        document.body.style.background = 'transparent';
+      }
 
       let sessionId = null;
       let pending = false;
@@ -334,12 +349,13 @@
         try {
           const body = { message: text };
           if (sessionId) body.session_id = sessionId;
-          const pid = patientIdInput.value.trim();
-          if (pid) body.patient_pid = pid;
+
+          const headers = { 'Content-Type': 'application/json' };
+          if (embedToken) headers['X-Copilot-Token'] = embedToken;
 
           const resp = await fetch('/chat', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: headers,
             body: JSON.stringify(body),
           });
 
@@ -368,6 +384,25 @@
           sendBtn.disabled = false;
           input.focus();
         }
+      }
+
+      // Without a token, /chat will refuse. Tell the user where to go instead
+      // of letting them type into a dead chat box.
+      if (!embedToken) {
+        const banner = document.createElement('div');
+        banner.className = 'msg agent';
+        const label = document.createElement('div');
+        label.className = 'label';
+        label.textContent = 'Co-Pilot';
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble';
+        bubble.textContent = 'This agent is only available from inside OpenEMR. Open a patient chart and use the Clinical Co-Pilot panel.';
+        banner.appendChild(label);
+        banner.appendChild(bubble);
+        if (emptyHint && emptyHint.parentNode) emptyHint.remove();
+        messagesEl.appendChild(banner);
+        if (input) input.disabled = true;
+        if (sendBtn) sendBtn.disabled = true;
       }
 
       sendBtn.addEventListener('click', sendMessage);

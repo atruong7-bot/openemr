@@ -17,13 +17,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.agent import tracing
 from app.agent.graph import run_agent
+from app.auth import EmbedPrincipal, require_embed_principal
 from app.config import get_settings
 from app.logging_setup import configure_logging, get_logger
 
@@ -54,6 +56,16 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_settings = get_settings()
+if _settings.allowed_embed_origin_list:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_settings.allowed_embed_origin_list,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type", "X-Copilot-Token"],
+    )
+
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -64,10 +76,9 @@ class ChatRequest(BaseModel):
         default=None,
         description="Conversation session ID. If omitted a new one is generated.",
     )
-    patient_pid: str | None = Field(
-        default=None,
-        description="Optional patient PID to scope the conversation. Used by UC-2/UC-3.",
-    )
+    # patient_pid is NOT accepted from the client. It is derived from the
+    # verified embed token so the agent cannot be tricked into pulling a
+    # different patient's chart by a malicious request body.
 
 
 class ToolCallTrace(BaseModel):
@@ -114,20 +125,24 @@ async def root() -> FileResponse:
 
 
 @app.post("/chat", response_model=ChatResponse)
-async def chat(req: ChatRequest) -> ChatResponse:
+async def chat(
+    req: ChatRequest,
+    principal: EmbedPrincipal = Depends(require_embed_principal),
+) -> ChatResponse:
     log = get_logger("chat")
     session_id = req.session_id or str(uuid.uuid4())
     log.info(
         "chat_request_received",
         session_id=session_id,
-        patient_pid=req.patient_pid,
+        user_id=principal.user_id,
+        patient_pid=principal.patient_pid,
         message_length=len(req.message),
     )
 
     result = await run_agent(
         message=req.message,
         session_id=session_id,
-        patient_pid=req.patient_pid,
+        patient_pid=principal.patient_pid,
     )
     return ChatResponse(
         session_id=result.session_id,
