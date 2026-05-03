@@ -17,3 +17,8 @@ eval/results/
 keys/
 *.pem
 *.key
+
+# Outputs from operator scripts (registration responses, smoke-test dumps).
+# These often contain error_descriptions and should not be checked in.
+registration_response.json
+scripts/last_registration.json

@@ -57,10 +57,18 @@ Results are written to `eval/results/<timestamp>.json` and traces are tagged wit
 
 This directory has its own `Dockerfile` and `railway.toml`. Configure as a separate Railway service pointing at `agent/`. Set all variables from `.env.example` in the service's Variables tab.
 
+End-to-end deploy steps (registration, scope toggles, env vars on both
+services, troubleshooting `/readyz`) live in **[`../DEPLOY.md`](../DEPLOY.md)**.
+Read that before your first deploy.
+
 ## Documented limitations
 
-This service implements three deliberate scope cuts for Early Submission. See `../ARCHITECTURE.md` ("Demo-Stage Simplifications") and `../CHANGES.md`:
+This service implements two deliberate scope cuts for Early Submission. See `../ARCHITECTURE.md` ("Demo-Stage Simplifications") and `../CHANGES.md`:
 
 1. Langfuse Cloud (not self-hosted)
-2. Single-page HTML chat UI (not embedded React in OpenEMR)
-3. OAuth2 `client_credentials` grant (not Authorization Code; per-physician access not enforced — see `../AUDIT.md` s1.1)
+2. OAuth2 `client_credentials` grant (not Authorization Code; per-physician access not enforced — see `../AUDIT.md` s1.1)
+
+The agent UI is **embedded as an iframe panel** on the OpenEMR patient
+summary screen via `interface/patient_file/summary/copilot_panel.php`. The
+same `static/index.html` also serves as a standalone page for local
+development; in deployed use it always loads inside the OpenEMR chart.

@@ -413,6 +413,58 @@ async def run_agent(
 
             history.append({"role": "user", "content": tool_result_blocks})
 
+            # Short-circuit on EHR-side configuration failures. If every tool
+            # in this batch came back with error="config" (the OpenEMR OAuth
+            # client could not get a token), the model will dutifully invent a
+            # generic apology that hides the real problem from the operator.
+            # Bail out with a deterministic, actionable message instead.
+            this_batch = [r for _, (r, _d) in zip(tool_use_blocks, results)]
+            if this_batch and all(r.get("error") == "config" for r in this_batch):
+                config_message = (
+                    "I'm not connected to the EHR right now. The agent's OpenEMR API "
+                    "client could not obtain an access token — usually because the "
+                    "client is disabled or registered without the required scopes. "
+                    "Ask your administrator to check the steps in DEPLOY.md "
+                    "(register/enable/trust the API client and confirm the FHIR + "
+                    "system-scopes Globals are on)."
+                )
+                verify_span = tracing._safe_span(
+                    trace,
+                    name="verification",
+                    input={"reply": config_message[:1000], "short_circuit": "config"},
+                )
+                verification = verify(
+                    reply=config_message,
+                    tool_results=accumulated_tool_results,
+                )
+                try:
+                    verify_span.end(output=verification.to_dict())
+                except Exception:  # noqa: BLE001
+                    pass
+                total_ms = int((time.monotonic() - started_at) * 1000)
+                try:
+                    trace.update(
+                        output={
+                            "reply": config_message,
+                            "short_circuit": "config",
+                            "tool_call_count": len(tool_traces),
+                            "total_duration_ms": total_ms,
+                        }
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    tracing.flush()
+                except Exception:  # noqa: BLE001
+                    pass
+                return AgentResult(
+                    session_id=sid,
+                    reply=config_message,
+                    tool_calls=tool_traces,
+                    verification=verification,
+                    trace_url=tracing.trace_url(trace),
+                )
+
         log.warning("agent_loop_budget_exhausted", session_id=sid, loops=MAX_TOOL_LOOPS)
         verification = verify(
             reply="(internal error: tool-call loop budget exceeded)",

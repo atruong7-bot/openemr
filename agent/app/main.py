@@ -28,6 +28,7 @@ from app.agent.graph import run_agent
 from app.auth import EmbedPrincipal, require_embed_principal
 from app.config import get_settings
 from app.logging_setup import configure_logging, get_logger
+from app.tools.openemr_client import OpenEMRAuthError, get_openemr_client
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -103,13 +104,48 @@ async def healthz() -> dict[str, str]:
 
 @app.get("/readyz")
 async def readyz() -> JSONResponse:
+    """Readiness probe.
+
+    `openemr_enabled` only reports config presence. The deploy where the agent
+    most often *looks* ready but isn't is one where the env vars are set but
+    the OAuth client is disabled / unregistered / missing scopes — the token
+    endpoint rejects every request and every chat answers "no record found."
+    Probe the token endpoint here so the deploy fails readiness loudly when
+    that happens. The token client caches the bearer until it expires, so the
+    actual HTTP call only happens on cold start or after expiry.
+    """
     settings = get_settings()
-    components = {
+    components: dict[str, Any] = {
         "anthropic": settings.anthropic_enabled,
         "langfuse": settings.langfuse_enabled,
-        "openemr": settings.openemr_enabled,
+        "openemr_configured": settings.openemr_enabled,
+        "embed_auth_configured": settings.embed_auth_enabled,
     }
-    ready = all(components.values())
+
+    openemr_status: dict[str, Any] = {"reachable": None, "error": None}
+    if settings.openemr_enabled:
+        try:
+            client = get_openemr_client()
+            await client.get_token()
+            openemr_status["reachable"] = True
+        except OpenEMRAuthError as exc:
+            # Token endpoint refused us. The reason is either invalid_scope,
+            # client disabled/not_trusted, or unknown_client. Surface verbatim
+            # so the operator can match the message to DEPLOY.md troubleshooting.
+            openemr_status["reachable"] = False
+            openemr_status["error"] = str(exc)[:300]
+        except Exception as exc:  # noqa: BLE001
+            openemr_status["reachable"] = False
+            openemr_status["error"] = f"unexpected: {type(exc).__name__}: {str(exc)[:200]}"
+
+    components["openemr_token_endpoint"] = openemr_status
+
+    ready = (
+        components["anthropic"]
+        and components["openemr_configured"]
+        and components["embed_auth_configured"]
+        and openemr_status["reachable"] is True
+    )
     return JSONResponse(
         status_code=200 if ready else 503,
         content={"ready": ready, "components": components},

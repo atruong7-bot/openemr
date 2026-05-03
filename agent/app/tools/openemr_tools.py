@@ -44,6 +44,7 @@ from typing import Any
 from app.logging_setup import get_logger
 from app.tools.openemr_client import (
     OpenEMRAPIError,
+    OpenEMRAuthError,
     OpenEMRForbiddenError,
     get_openemr_client,
 )
@@ -83,6 +84,18 @@ async def _safe_call(label: str, coro) -> dict[str, Any]:
     """Run a tool body and convert known exceptions into structured failures."""
     try:
         return await coro
+    except OpenEMRAuthError as exc:
+        # Distinct from "forbidden": this is the agent's *own* OAuth client failing
+        # to obtain a bearer (token endpoint rejected the assertion or scope set).
+        # Without surfacing this distinctly, every tool result looks like a network
+        # blip and the model says "no record found" — masking a deployment problem.
+        log.error("tool_auth_error", tool=label, error=str(exc))
+        return _fail(
+            "config",
+            "Agent could not authenticate to OpenEMR (OAuth token request was rejected). "
+            "The EHR-side API client is likely missing, disabled, or registered without "
+            "the required scopes — see DEPLOY.md.",
+        )
     except OpenEMRForbiddenError as exc:
         log.warning(
             "tool_forbidden", tool=label, status_code=exc.status_code, endpoint=exc.endpoint

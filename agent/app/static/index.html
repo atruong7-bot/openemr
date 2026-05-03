@@ -201,6 +201,29 @@
       60% { content: '..'; }
       80%, 100% { content: '...'; }
     }
+    .banner {
+      margin: 0 0 12px 0;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .banner.warn {
+      background: rgba(176, 136, 0, 0.08);
+      border: 1px solid rgba(176, 136, 0, 0.4);
+      color: #6b5300;
+    }
+    .banner.error {
+      background: rgba(192, 57, 43, 0.08);
+      border: 1px solid rgba(192, 57, 43, 0.4);
+      color: #7a2419;
+    }
+    .banner code {
+      background: rgba(0, 0, 0, 0.05);
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-size: 12px;
+    }
   </style>
 </head>
 <body>
@@ -213,6 +236,8 @@
     <div class="controls" id="standalone-controls">
       <button class="clear" id="clear-btn" title="Start a new conversation">New session</button>
     </div>
+
+    <div id="ready-banner-slot"></div>
 
     <div id="messages">
       <div class="empty-hint" id="empty-hint">
@@ -238,6 +263,58 @@
       const clearBtn = document.getElementById('clear-btn');
       const headerEl = document.getElementById('app-header');
       const standaloneControls = document.getElementById('standalone-controls');
+      const bannerSlot = document.getElementById('ready-banner-slot');
+
+      function renderBanner(level, html) {
+        if (!bannerSlot) return;
+        bannerSlot.innerHTML = '';
+        const div = document.createElement('div');
+        div.className = 'banner ' + (level === 'error' ? 'error' : 'warn');
+        div.innerHTML = html;
+        bannerSlot.appendChild(div);
+      }
+
+      function clearBanner() {
+        if (bannerSlot) bannerSlot.innerHTML = '';
+      }
+
+      // Probe /readyz on load. If the EHR-side OAuth client is broken (the most
+      // common failure after a fresh deploy), the chat box would otherwise sit
+      // there silently, and the first 'send' would come back with an opaque
+      // 'no record' reply that hides the configuration problem from the user.
+      // Render a banner up-front instead.
+      async function checkReady() {
+        try {
+          const r = await fetch('/readyz', { method: 'GET' });
+          let payload = null;
+          try { payload = await r.json(); } catch (_e) { /* non-JSON */ }
+          if (r.ok && payload && payload.ready) {
+            clearBanner();
+            return true;
+          }
+          const components = (payload && payload.components) || {};
+          const tokenComp = components.openemr_token_endpoint || {};
+          let reason;
+          if (components.openemr_configured === false) {
+            reason = '<strong>Co-Pilot is not fully configured.</strong> The agent service is missing OpenEMR connection settings (base URL, client ID, JWT key). See <code>DEPLOY.md</code>.';
+          } else if (tokenComp.reachable === false) {
+            const detail = (tokenComp.error || '').replace(/[<>&]/g, '');
+            reason = '<strong>Co-Pilot can\'t reach the EHR data API.</strong> '
+              + 'OpenEMR rejected the agent\'s OAuth token request — usually because the API client is disabled, not yet trusted, or registered without the required scopes. '
+              + (detail ? '<br/><span style="opacity:0.8">' + detail + '</span>' : '')
+              + '<br/>See <code>DEPLOY.md → Troubleshooting → invalid_scope</code>.';
+          } else if (components.anthropic === false) {
+            reason = '<strong>Co-Pilot model is not configured.</strong> <code>ANTHROPIC_API_KEY</code> is missing on the agent service.';
+          } else {
+            reason = '<strong>Co-Pilot is not ready.</strong> One or more upstream components reported not-ready. See <code>/readyz</code> on the agent service for details.';
+          }
+          renderBanner('error', reason);
+          return false;
+        } catch (_err) {
+          renderBanner('error', '<strong>Co-Pilot is unreachable.</strong> The agent service is not responding to the readiness probe.');
+          return false;
+        }
+      }
 
       // Embed mode: when launched from inside OpenEMR via copilot_panel.php,
       // the URL is /?embed=1#token=<hmac-token>. The token carries the
@@ -362,7 +439,21 @@
           typingEl.remove();
 
           if (!resp.ok) {
-            appendMessage('agent', `Error: HTTP ${resp.status}`, { refused: true });
+            let detail = '';
+            try {
+              const errBody = await resp.json();
+              if (errBody && errBody.detail) detail = String(errBody.detail);
+            } catch (_e) { /* non-JSON */ }
+            let userMsg;
+            if (resp.status === 401 || resp.status === 403) {
+              userMsg = 'Your Co-Pilot session has expired or is invalid. Reload the patient chart to refresh it.';
+            } else if (resp.status === 503) {
+              userMsg = 'Co-Pilot is not configured (' + (detail || 'service unavailable') + '). See DEPLOY.md.';
+              checkReady();
+            } else {
+              userMsg = 'Co-Pilot returned HTTP ' + resp.status + (detail ? ': ' + detail : '');
+            }
+            appendMessage('agent', userMsg, { refused: true });
             return;
           }
 
@@ -425,6 +516,13 @@
         hint.innerHTML = `New session.<br /><br /><code>Ask about a specific patient.</code>`;
         messagesEl.appendChild(hint);
       });
+
+      // Run the readiness probe on load — non-blocking. If it fails, the user
+      // sees an actionable banner instead of having to send a message and read
+      // an HTTP 503 to figure out the EHR is offline.
+      if (embedToken || !isEmbedded) {
+        checkReady();
+      }
 
       input.focus();
     })();
