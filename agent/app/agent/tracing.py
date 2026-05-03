@@ -202,9 +202,31 @@ def safe_generation(
 
 
 def trace_url(trace) -> str | None:
-    """Best-effort retrieval of a public trace URL for the chat UI to surface."""
+    """Build a public trace URL for the chat UI to surface.
+
+    Langfuse SDK v2's `trace.trace_url` returns the legacy `/trace/<id>` path,
+    which Langfuse Cloud now 500s on. When LANGFUSE_PROJECT_ID is configured
+    we build the modern `/project/<pid>/traces/<trace-id>` URL ourselves so
+    the deep-link from each agent reply lands on the trace view.
+    """
     try:
-        return getattr(trace, "trace_url", None) or getattr(trace, "get_trace_url", lambda: None)()
+        from app.config import get_settings
+
+        settings = get_settings()
+        trace_id = getattr(trace, "id", None) or getattr(trace, "trace_id", None)
+        if (
+            isinstance(trace_id, str)
+            and trace_id
+            and settings.langfuse_project_id
+            and settings.langfuse_host
+        ):
+            host = settings.langfuse_host.rstrip("/")
+            return f"{host}/project/{settings.langfuse_project_id}/traces/{trace_id}"
+        # Fallback to whatever the SDK gives us (may still 500 on Cloud).
+        return (
+            getattr(trace, "trace_url", None)
+            or getattr(trace, "get_trace_url", lambda: None)()
+        )
     except Exception:  # noqa: BLE001
         return None
 

@@ -34,6 +34,16 @@ class Settings(BaseSettings):
         default="https://us.cloud.langfuse.com",
         description="Langfuse host. Cloud for Early Submission; switch to self-hosted before real PHI.",
     )
+    langfuse_project_id: str = Field(
+        default="",
+        description=(
+            "Langfuse project ID (found in the Langfuse dashboard URL: "
+            "/project/<this-id>/traces). Used to build trace deep-links the "
+            "chat UI shows after each turn. The SDK's built-in trace_url "
+            "returns the legacy /trace/<id> path which Cloud now 500s on; "
+            "we construct /project/<id>/traces/<trace-id> instead."
+        ),
+    )
 
     # --- OpenEMR ---
     openemr_base_url: str = Field(default="", description="OpenEMR base URL, no trailing slash")
