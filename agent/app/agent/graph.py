@@ -155,6 +155,14 @@ class AgentResult:
     tool_calls: list[ToolCallTrace] = field(default_factory=list)
     verification: VerificationResult | None = None
     trace_url: str | None = None
+    # Cost / latency accounting (populated for the success path; may be None
+    # on early-exit paths like missing ANTHROPIC_API_KEY).
+    model: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+    total_duration_ms: int = 0
 
 
 # In-memory session store. AUDIT.md s3.3: persistent storage is a follow-up.
@@ -262,6 +270,13 @@ async def run_agent(
     )
     started_at = time.monotonic()
 
+    # Token + duration tally accumulated across LLM call loops, surfaced on
+    # AgentResult so the audit log can record cost/latency per turn.
+    total_input_tokens = 0
+    total_output_tokens = 0
+    total_cache_read_tokens = 0
+    total_cache_creation_tokens = 0
+
     try:
         for loop_index in range(MAX_TOOL_LOOPS):
             messages_for_call = list(history)
@@ -288,6 +303,10 @@ async def run_agent(
             output_tokens = getattr(usage, "output_tokens", 0) or 0
             cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
             cache_creation = getattr(usage, "cache_creation_input_tokens", 0) or 0
+            total_input_tokens += input_tokens
+            total_output_tokens += output_tokens
+            total_cache_read_tokens += cache_read
+            total_cache_creation_tokens += cache_creation
             usage_dict = (
                 {
                     "input": input_tokens,
@@ -375,6 +394,12 @@ async def run_agent(
                     tool_calls=tool_traces,
                     verification=verification,
                     trace_url=tracing.trace_url(trace),
+                    model=settings.anthropic_model,
+                    input_tokens=total_input_tokens,
+                    output_tokens=total_output_tokens,
+                    cache_read_tokens=total_cache_read_tokens,
+                    cache_creation_tokens=total_cache_creation_tokens,
+                    total_duration_ms=total_ms,
                 )
 
             # Execute tool calls in parallel.
@@ -463,6 +488,12 @@ async def run_agent(
                     tool_calls=tool_traces,
                     verification=verification,
                     trace_url=tracing.trace_url(trace),
+                    model=settings.anthropic_model,
+                    input_tokens=total_input_tokens,
+                    output_tokens=total_output_tokens,
+                    cache_read_tokens=total_cache_read_tokens,
+                    cache_creation_tokens=total_cache_creation_tokens,
+                    total_duration_ms=total_ms,
                 )
 
         log.warning("agent_loop_budget_exhausted", session_id=sid, loops=MAX_TOOL_LOOPS)
@@ -487,6 +518,12 @@ async def run_agent(
             tool_calls=tool_traces,
             verification=verification,
             trace_url=tracing.trace_url(trace),
+            model=settings.anthropic_model,
+            input_tokens=total_input_tokens,
+            output_tokens=total_output_tokens,
+            cache_read_tokens=total_cache_read_tokens,
+            cache_creation_tokens=total_cache_creation_tokens,
+            total_duration_ms=int((time.monotonic() - started_at) * 1000),
         )
     finally:
         await client.close()

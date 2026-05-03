@@ -57,6 +57,16 @@ class Settings(BaseSettings):
             "system/AllergyIntolerance.read system/MedicationRequest.read"
         ),
     )
+    openemr_fhir_cache_ttl_seconds: int = Field(
+        default=60,
+        description=(
+            "TTL for the per-process FHIR GET response cache. UC-1 (morning "
+            "chart prep) repeatedly hits the same patient's allergy / med / "
+            "encounter endpoints; caching for ~60s collapses redundant calls "
+            "without changing semantics. Set to 0 to disable in environments "
+            "where stale-by-up-to-TTL is unacceptable."
+        ),
+    )
 
     # SMART Backend Services JWT auth.
     openemr_jwt_kid: str = Field(default="", description="kid in the registered JWKS")

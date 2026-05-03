@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from app.agent import tracing
 from app.agent.graph import run_agent
+from app.audit import build_payload as build_audit_payload, schedule as schedule_audit
 from app.auth import EmbedPrincipal, require_embed_principal
 from app.config import get_settings
 from app.logging_setup import configure_logging, get_logger
@@ -164,6 +165,7 @@ async def root() -> FileResponse:
 async def chat(
     req: ChatRequest,
     principal: EmbedPrincipal = Depends(require_embed_principal),
+    x_copilot_token: str | None = Header(default=None, alias="X-Copilot-Token"),
 ) -> ChatResponse:
     log = get_logger("chat")
     session_id = req.session_id or str(uuid.uuid4())
@@ -180,6 +182,32 @@ async def chat(
         session_id=session_id,
         patient_pid=principal.patient_pid,
     )
+
+    # Schedule audit POST AFTER the response payload is built so any failure
+    # in the audit path cannot affect the physician's reply. The audit
+    # endpoint re-verifies the embed token; we forward the same one we
+    # received. Skipped when the token isn't present (eval / test paths).
+    if x_copilot_token and result.verification is not None:
+        verification_dict = result.verification.to_dict()
+        schedule_audit(
+            embed_token=x_copilot_token,
+            payload=build_audit_payload(
+                session_id=result.session_id,
+                prompt=req.message,
+                reply=result.reply,
+                tool_call_names=[t.name for t in result.tool_calls],
+                verification_passed=verification_dict.get("passed"),
+                verification_rewritten=verification_dict.get("rewritten"),
+                trace_url=result.trace_url,
+                model=result.model,
+                input_tokens=result.input_tokens,
+                output_tokens=result.output_tokens,
+                cache_read_tokens=result.cache_read_tokens,
+                cache_creation_tokens=result.cache_creation_tokens,
+                total_duration_ms=result.total_duration_ms,
+            ),
+        )
+
     return ChatResponse(
         session_id=result.session_id,
         reply=result.reply,

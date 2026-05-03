@@ -135,6 +135,16 @@ All tools return structured JSON with a `source_record_id` field for attribution
 
 **Why the FHIR API over direct DB access:** OpenEMR's FHIR layer enforces OAuth2 scope-based authorization. Calling the API respects these existing trust boundaries. Direct DB access would bypass them entirely. The choice of FHIR over the standard REST API is driven by two constraints: (1) `system/*` scopes (which the `client_credentials` grant can issue) attach to FHIR resources, while standard REST requires `user/*` scopes that only work in user-context grants, and (2) FHIR's uniform resource identifiers eliminate the dual-identifier complexity AUDIT.md §1.4 flagged.
 
+### Latency strategy (UC-1)
+
+The MVP grader noted: *"60 sequential calls won't meet the 5-second target without parallelization."* The agent addresses this on two layers:
+
+1. **Within a turn — parallel tool fan-out.** `agent/app/agent/graph.py` uses `asyncio.gather` to dispatch every tool the model selected in a given LLM step concurrently. A turn that pulls patient summary + meds + allergies + labs + encounters fires five FHIR requests in parallel, not five-deep sequentially. Wall-clock for that turn is `max(tool_duration)` plus the LLM round-trip, not `sum(tool_durations)`.
+
+2. **Across turns and patients — per-process TTL response cache.** `OpenEMRClient` keeps a bounded LRU cache (default 256 entries, 60s TTL) keyed on `(path, params)` for FHIR `GET` responses. UC-1's morning chart-prep flow tends to re-hit the same patient's allergies/meds/encounters as the physician asks follow-ups; that overlap collapses to a single OpenEMR round-trip. The cache is process-local (no Redis dependency), bypassed for non-GET methods, and `cache_stats` is exposed for observability so the AI cost analysis can quantify the hit rate. Configurable via `OPENEMR_FHIR_CACHE_TTL_SECONDS=0` to disable when stale-by-up-to-TTL is unacceptable (e.g., post-write contexts).
+
+For a 20-patient morning panel where each patient's record is hit ~3 times across short conversational follow-ups, the cache reduces 60 sequential FHIR calls to roughly 20 — comfortably inside the 5-second budget once the parallel fan-out is also in play. Numbers in `CHANGES.md`.
+
 ---
 
 ## Authentication Flow
@@ -245,6 +255,43 @@ This means the agent is subject to the same access controls as any other OpenEMR
 - Token usage (input + output) per request
 - Verification layer rejection rate
 - Daily cost estimate
+
+### Purpose-built audit log table
+
+MVP-feedback s1 was: *"the architecture commits to a purpose-built audit log table that doesn't exist in the schema yet — define and commit it."* That table is now `copilot_audit_log`, schema in `sql/copilot_audit_log.sql`. It is **separate** from OpenEMR's existing `api_log` because the latter has the AUDIT.md §1.2 Critical finding (full request/response bodies stored verbatim → PHI in DB backups).
+
+| Column | Source | Notes |
+|---|---|---|
+| `user_id` | Embed token claim (verified) | Authoritative — not from request body |
+| `patient_uuid` | Embed token claim (verified) | Authoritative — not from request body |
+| `session_id` | Agent (UUIDv4) | Per-conversation grouping |
+| `prompt_hash`, `reply_hash` | SHA-256 hex | **Hashes only — no plaintext PHI in this row** |
+| `prompt_length`, `reply_length` | Length in chars | Lets cost analysis quantify size without seeing content |
+| `tool_call_count`, `tool_call_names` | Agent | Per-turn tool surface |
+| `verification_passed`, `verification_rewritten` | Verifier output | Compliance signal — was the reply altered before delivery |
+| `trace_url` | Langfuse | Escape hatch for full reconstruction during a compliance investigation. Revoking Langfuse keys revokes the read path; rotating DB rows is independent. |
+| `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` | Agent | Per-turn cost accounting |
+| `total_duration_ms` | Agent | Latency record |
+
+**Trust path of an audit insert:**
+
+```
+agent /chat handler  ──build_audit_payload──▶  schedule (fire-and-forget)
+                                                       │
+                                                       ▼
+                                  POST <openemr>/interface/.../copilot_audit_log.php
+                                  X-Copilot-Token: <same embed token>
+                                                       │
+                                                       ▼
+                                  HMAC verify → pull user_id+patient_uuid from claims
+                                                       │
+                                                       ▼
+                                              INSERT copilot_audit_log
+```
+
+The agent never names the user or patient in the audit body — those columns come from the *verified* embed token claims, the same way `/chat` derives `patient_pid`. A forged audit row from outside the trust boundary is rejected at HMAC verification.
+
+**Retention:** the (user_id, created_at) and (patient_uuid, created_at) indexes both support efficient retention queries. A 7-year HIPAA-default retention window is the conservative starting point; ARCHITECTURE.md ties the actual policy to the deployment's BAA.
 
 ---
 

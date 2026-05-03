@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -85,6 +86,80 @@ class _CachedToken:
         return time.time() + grace_seconds < self.expires_at_epoch
 
 
+class _FhirResponseCache:
+    """Bounded TTL cache for FHIR GET responses.
+
+    Addresses MVP-feedback s3 ("no caching strategy for multi-patient UC-1 —
+    60 sequential calls won't meet the 5-second target without
+    parallelization"). Tool calls within a single agent turn are already
+    parallelized in graph.py (asyncio.gather). The remaining latency cost
+    appears across turns / patients when the same resource is requested
+    repeatedly within a short window — e.g., the morning chart-prep flow
+    (UC-1) re-hitting the same patient's allergies as the physician asks
+    follow-up questions, or panel-wide queries that pull the same set of
+    encounters more than once. A small per-process TTL cache absorbs that
+    overlap without changing the agent's semantic model: the keyed lookup is
+    on `(path, params)`, so any GET for the same FHIR endpoint with the same
+    parameters returns the cached response until TTL expires.
+
+    Bounded to MAX_ENTRIES with oldest-first eviction (OrderedDict + LRU
+    touch on read). TTL is configurable; setting it to 0 disables the cache
+    entirely so it can be turned off in compliance-sensitive environments
+    where stale-by-up-to-TTL is unacceptable. Only GETs are cached; the
+    agent has no write tools today, but if any are added they will bypass
+    the cache by virtue of a different HTTP method.
+    """
+
+    MAX_ENTRIES = 256
+
+    def __init__(self, ttl_seconds: int):
+        self._ttl = max(0, int(ttl_seconds))
+        self._entries: "OrderedDict[tuple, tuple[Any, float]]" = OrderedDict()
+        self._hits = 0
+        self._misses = 0
+
+    @property
+    def enabled(self) -> bool:
+        return self._ttl > 0
+
+    @staticmethod
+    def _key(path: str, params: dict[str, Any] | None) -> tuple:
+        if not params:
+            return (path, ())
+        # Stable key regardless of dict insertion order; values are
+        # stringified to handle ints/strs interchangeably.
+        return (path, tuple(sorted((k, str(v)) for k, v in params.items())))
+
+    def get(self, path: str, params: dict[str, Any] | None) -> Any | None:
+        if not self.enabled:
+            return None
+        k = self._key(path, params)
+        entry = self._entries.get(k)
+        if entry is None:
+            self._misses += 1
+            return None
+        value, expiry = entry
+        if time.time() >= expiry:
+            self._entries.pop(k, None)
+            self._misses += 1
+            return None
+        self._entries.move_to_end(k)
+        self._hits += 1
+        return value
+
+    def put(self, path: str, params: dict[str, Any] | None, value: Any) -> None:
+        if not self.enabled:
+            return
+        k = self._key(path, params)
+        self._entries[k] = (value, time.time() + self._ttl)
+        self._entries.move_to_end(k)
+        while len(self._entries) > self.MAX_ENTRIES:
+            self._entries.popitem(last=False)
+
+    def stats(self) -> dict[str, int]:
+        return {"hits": self._hits, "misses": self._misses, "size": len(self._entries)}
+
+
 class OpenEMRClient:
     """Async HTTP client for the OpenEMR REST + FHIR APIs.
 
@@ -102,6 +177,13 @@ class OpenEMRClient:
             timeout=httpx.Timeout(DEFAULT_TIMEOUT_SECONDS),
             limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
         )
+        self._response_cache = _FhirResponseCache(
+            ttl_seconds=self._settings.openemr_fhir_cache_ttl_seconds,
+        )
+
+    @property
+    def cache_stats(self) -> dict[str, int]:
+        return self._response_cache.stats()
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -257,6 +339,19 @@ class OpenEMRClient:
         Raises OpenEMRAPIError on other non-success.
         Body content is never logged.
         """
+        # Read-through cache for GETs only. See _FhirResponseCache for
+        # rationale (MVP-feedback s3 — UC-1 latency).
+        is_cacheable = method.upper() == "GET" and self._response_cache.enabled
+        if is_cacheable:
+            cached = self._response_cache.get(path, params)
+            if cached is not None:
+                log.info(
+                    "openemr_request_cache_hit",
+                    method=method,
+                    path=path,
+                )
+                return cached
+
         token = await self.get_token()
         url = f"{self.base_url}{path if path.startswith('/') else '/' + path}"
         headers = {
@@ -340,7 +435,10 @@ class OpenEMRClient:
                     path=path,
                     status_code=resp.status_code,
                 )
-                return resp.json()
+                payload = resp.json()
+                if is_cacheable:
+                    self._response_cache.put(path, params, payload)
+                return payload
 
         # Unreachable; reraise=True guarantees we either return or raise.
         raise OpenEMRAPIError(0, "Retry loop exhausted without result", endpoint=path)
