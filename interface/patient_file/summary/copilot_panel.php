@@ -61,7 +61,7 @@ $tokenUrl = (string) ($GLOBALS['webroot'] ?? '') . '/interface/patient_file/summ
                     <iframe id="copilot_frame"
                             title="<?php echo htmlspecialchars(xl('Clinical Co-Pilot'), ENT_QUOTES); ?>"
                             style="width:100%; height:520px; border:0; background:#fff;"
-                            sandbox="allow-scripts allow-same-origin"
+                            sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                             src="about:blank"></iframe>
                     <script nonce="<?php echo htmlspecialchars((string) ($GLOBALS['webserver_csp_nonce'] ?? ''), ENT_QUOTES); ?>">
                     (function () {
