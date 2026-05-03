@@ -1,3 +1,60 @@
+# Clinical Co-Pilot for OpenEMR
+
+> Fork of [openemr/openemr](https://github.com/openemr/openemr) extended with an
+> embedded AI co-pilot for primary care physicians. Built for the GauntletAI
+> Austin track. The original OpenEMR README is preserved below this section.
+
+**Live deployments:**
+
+- OpenEMR (with embedded Co-Pilot panel): <https://openemr-production-6c45.up.railway.app/>
+- Agent service: <https://agent-production-d866.up.railway.app/>
+
+**The 30-second pitch.** A primary care physician has 90 seconds between
+patient rooms. The Clinical Co-Pilot lives directly inside OpenEMR's patient
+demographics screen — no separate page, no FHIR ID to paste — and answers
+clinical context questions about the chart in front of the physician with
+every claim cited back to the actual record. Verification is rule-based, not
+probabilistic; the agent literally cannot say "no known allergies" against an
+empty allergy list because the verifier rewrites it before the response
+reaches the physician.
+
+**Architecture & rationale:** see [`ARCHITECTURE.md`](./ARCHITECTURE.md). Begins
+with a one-page summary of key decisions (verification-over-generation,
+LangGraph for orchestration, Claude Sonnet 4.5 for instruction-following,
+Langfuse for observability, embedded iframe panel + HMAC-signed embed token
+for the trust boundary).
+
+**Setup:** see [`DEPLOY.md`](./DEPLOY.md) for the full operator runbook —
+register the agent's OAuth client, enable FHIR + system-scope Globals on
+OpenEMR, set Railway env vars on both services, apply the audit-log SQL
+migration. Each step is keyed to the failure mode `/readyz` reports if it's
+skipped.
+
+**Security audit:** see [`AUDIT.md`](./AUDIT.md). Begins with a one-page
+summary; §1.1 documents the `client_credentials`-vs-physician-identity gap
+and the partial mitigation shipped via the embed token.
+
+**User profile and use cases:** see [`USERS.md`](./USERS.md).
+
+**Cost analysis (dev spend + projections at 100/1K/10K/100K users):** see
+[`COST_ANALYSIS.md`](./COST_ANALYSIS.md).
+
+**Agent service code:** under [`agent/`](./agent/) — Python FastAPI +
+LangGraph + Anthropic SDK + Langfuse. Eval suite and results in
+[`agent/eval/`](./agent/eval/).
+
+**OpenEMR-side embed:** the iframe panel is rendered by
+[`interface/patient_file/summary/copilot_panel.php`](./interface/patient_file/summary/copilot_panel.php),
+included from the patient demographics screen. The HMAC token is minted by
+[`interface/patient_file/summary/copilot_token.php`](./interface/patient_file/summary/copilot_token.php).
+The audit-log receiver is at
+[`interface/patient_file/summary/copilot_audit_log.php`](./interface/patient_file/summary/copilot_audit_log.php);
+schema in [`sql/copilot_audit_log.sql`](./sql/copilot_audit_log.sql).
+
+---
+
+# OpenEMR (upstream)
+
 [![Syntax Status](https://github.com/openemr/openemr/actions/workflows/syntax.yml/badge.svg)](https://github.com/openemr/openemr/actions/workflows/syntax.yml)
 [![Styling Status](https://github.com/openemr/openemr/actions/workflows/styling.yml/badge.svg)](https://github.com/openemr/openemr/actions/workflows/styling.yml)
 [![Testing Status](https://github.com/openemr/openemr/actions/workflows/test.yml/badge.svg)](https://github.com/openemr/openemr/actions/workflows/test.yml)
