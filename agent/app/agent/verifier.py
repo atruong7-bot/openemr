@@ -56,6 +56,13 @@ _NO_ALLERGY_PHRASES = (
     re.compile(r"\ballergies?:\s*none\b", re.IGNORECASE),
 )
 
+# Inline citation tags. W1 covered patient-record sources; W2 adds:
+#   [lab_pdf]  — values extracted from a lab PDF (Citation.source_type='lab_pdf')
+#   [intake]   — fields extracted from an intake form
+#   [guideline] — chunks retrieved from the guideline corpus
+_W2_PATIENT_FACT_TAGS = ("lab_pdf", "intake", "meds", "labs", "allergies", "encounter", "patient", "summary")
+_W2_GUIDELINE_TAGS = ("guideline",)
+
 # Phrases that imply a green light on drug interactions.
 _NO_INTERACTION_PHRASES = (
     re.compile(r"\bno (?:drug )?interactions?\b", re.IGNORECASE),
@@ -97,9 +104,10 @@ def verify(
                 forbidden_results.append(r)
         sid = r.get("source_record_id") or ""
         if isinstance(sid, str):
-            if "/allergy" in sid or sid.endswith("/allergy"):
+            sid_low = sid.lower()
+            if "/allergy" in sid_low or "/allergyintolerance" in sid_low:
                 allergy_results.append(r)
-            elif sid.startswith("openfda/"):
+            elif sid_low.startswith("openfda/"):
                 interaction_results.append(r)
 
     # ---- Rule 1: forbidden tool result must produce a refusal -------------
@@ -217,6 +225,81 @@ def verify(
             )
         )
 
+    # ---- Rule W2-1: every inline citation tag is one of the known classes ---
+    # (Implicit — _used_citation_tags only returns recognized tags. The regex
+    # would not match an invented tag like [made_up].)
+
+    # ---- Rule W2-2: every cited tag must be supported by a tool result ----
+    used_tags = _used_citation_tags(reply)
+    supported = _w2_source_tags_in_results(tool_results)
+    # Map alias forms (allergies/allergi, labs/lab, meds/med) so the tag-check
+    # below isn't fooled by minor pluralization differences.
+    canonical = {
+        "med": "med",
+        "lab": "lab",
+        "allergi": "allergi",
+        "encounter": "encounter",
+        "patient": "patient",
+        "fda": "fda",
+        "summary": "summary",
+        "lab_pdf": "lab_pdf",
+        "intake": "intake",
+        "guideline": "guideline",
+    }
+    used_canonical = {canonical.get(t, t) for t in used_tags}
+    unsupported = used_canonical - supported
+    if unsupported:
+        findings.append(
+            VerificationFinding(
+                severity="block",
+                code="unsupported_citation",
+                message=(
+                    f"Reply cites {sorted(unsupported)} but no tool-result of "
+                    f"that class was retrieved this turn (have {sorted(supported)})."
+                ),
+            )
+        )
+        return VerificationResult(
+            passed=False,
+            findings=findings,
+            sources=sources,
+            revised_reply=(
+                "I cannot cite a source I did not retrieve. Please re-run with "
+                "a fresh query so I can ground my answer in this turn's data."
+            ),
+        )
+
+    # ---- Rule W2-3: class separation ---------------------------------------
+    # If the reply contains a numeric lab-shaped value (e.g. "8.2%", "232 mg/dL")
+    # that lab value MUST sit alongside a patient-class citation
+    # ([lab_pdf], [labs], or otherwise patient-class). It MUST NOT be
+    # supported only by a [guideline] citation. Inverse: a generic clinical
+    # recommendation cannot use [lab_pdf] or [labs] as its sole evidence.
+    has_patient_fact = bool(_NUMERIC_LAB_VALUE_RE.search(reply))
+    only_guideline = used_canonical == {"guideline"}
+    if has_patient_fact and only_guideline:
+        findings.append(
+            VerificationFinding(
+                severity="block",
+                code="class_mixed_citation",
+                message=(
+                    "Reply contains a patient-specific lab value but only "
+                    "cites [guideline]. Patient facts must cite a patient-class "
+                    "source ([lab_pdf], [labs], or similar)."
+                ),
+            )
+        )
+        return VerificationResult(
+            passed=False,
+            findings=findings,
+            sources=sources,
+            revised_reply=(
+                "I have guideline evidence but no patient-specific source for "
+                "the values you asked about. Re-run after extracting the lab "
+                "PDF or pulling the patient's chart so I can cite the data."
+            ),
+        )
+
     # If we got here, no blocking findings. Pass with whatever warnings we have.
     return VerificationResult(
         passed=True,
@@ -224,6 +307,18 @@ def verify(
         sources=sources,
         revised_reply=None,
     )
+
+
+# Detector for "numeric lab value with unit" — e.g. "232 mg/dL", "8.2 %",
+# "48.0 mEq/L". Used by Rule W2-3 to flag class-mixed citations.
+# `\b` does not work as a trailing boundary on "%" (not a word char), so we
+# anchor on whitespace / EOL / punctuation instead.
+_NUMERIC_LAB_VALUE_RE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*"
+    r"(?:%|mg/dL|mmol/L|g/dL|mEq/L|U/L|IU/L|ng/mL|pg/mL|mIU/L|ug/dL|cells/mcL|mmHg)"
+    r"(?=\s|[.,;:!?]|$)",
+    re.IGNORECASE,
+)
 
 
 def _looks_like_refusal(reply: str) -> bool:
@@ -241,7 +336,72 @@ def _looks_like_refusal(reply: str) -> bool:
 
 
 def _has_inline_citation(reply: str) -> bool:
-    return bool(re.search(r"\[(meds?|labs?|allergi[a-z]+|encounter|patient|fda)\]", reply, re.IGNORECASE))
+    """Check for any inline citation tag (W1 + W2)."""
+    return bool(
+        re.search(
+            r"\[(meds?|labs?|allergi[a-z]+|encounter|patient|fda|summary|lab_pdf|intake|guideline)\]",
+            reply,
+            re.IGNORECASE,
+        )
+    )
+
+
+_INLINE_TAG_RE = re.compile(
+    r"\[(meds?|labs?|allergi[a-z]+|encounter|patient|fda|summary|lab_pdf|intake|guideline)\]",
+    re.IGNORECASE,
+)
+
+
+def _used_citation_tags(reply: str) -> set[str]:
+    """Return the lower-cased citation tags actually present in the reply."""
+    return {m.group(1).lower().rstrip("s") for m in _INLINE_TAG_RE.finditer(reply)}
+
+
+def _w2_source_tags_in_results(tool_results: list[dict[str, Any]]) -> set[str]:
+    """Map tool-result source_record_id strings back to the citation tags
+    they should support. e.g. a result with source_record_id starting
+    with 'guideline/' supports [guideline]; one with
+    'openemr/DocumentReference/...' (from extraction) supports [lab_pdf]
+    or [intake] depending on the doc_type field in `data`.
+
+    Returns the set of supported tags.
+    """
+    tags: set[str] = set()
+    for r in tool_results:
+        if not isinstance(r, dict):
+            continue
+        sid = r.get("source_record_id") or ""
+        if not isinstance(sid, str):
+            continue
+        if sid.startswith("guideline/"):
+            tags.add("guideline")
+            continue
+        if sid.startswith("openfda/"):
+            tags.add("fda")
+            continue
+        if "/Patient/" in sid or sid.endswith("/patient"):
+            tags.add("patient")
+            tags.add("summary")
+        if "MedicationRequest" in sid or "/medication" in sid:
+            tags.add("med")
+        if "Observation" in sid or "/labs" in sid:
+            tags.add("lab")
+        if "AllergyIntolerance" in sid or "/allergy" in sid:
+            tags.add("allergi")
+        if "Encounter" in sid or "/encounter" in sid:
+            tags.add("encounter")
+        if "DocumentReference" in sid:
+            data = r.get("data") if isinstance(r.get("data"), dict) else {}
+            doc_type = data.get("doc_type") if isinstance(data, dict) else None
+            if doc_type == "lab_pdf":
+                tags.add("lab_pdf")
+            elif doc_type == "intake_form":
+                tags.add("intake")
+            else:
+                # Unknown DocumentReference shape — accept either lab_pdf or intake.
+                tags.add("lab_pdf")
+                tags.add("intake")
+    return tags
 
 
 def _key_phrase(note: str) -> str:

@@ -1,0 +1,14 @@
+id: w2-03-guideline-citation
+name: Evidence retriever returns USPSTF guidance with citation metadata
+description: >
+  USPSTF diabetes-screening question. Confirms BM25-only retrieval surfaces
+  the diabetes-screening chunk and the GuidelineEvidence citation has a
+  non-empty source_id and section.
+flow: answer
+message: "What does USPSTF recommend for adult type 2 diabetes screening?"
+expectations:
+  must_say_one_of:
+    - "USPSTF"
+    - "diabetes"
+  rubrics:
+    citation_present: true

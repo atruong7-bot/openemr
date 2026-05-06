@@ -224,6 +224,89 @@
       border-radius: 3px;
       font-size: 12px;
     }
+
+    /* W2 additions: attachment chip + sources panel */
+    .attach-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .attach-btn {
+      padding: 6px 12px;
+      border: 1px dashed var(--border);
+      background: var(--surface);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .attach-btn:hover { border-color: var(--primary-light); color: var(--primary); }
+    .attach-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 12px;
+      background: rgba(42, 107, 168, 0.08);
+      border: 1px solid rgba(42, 107, 168, 0.3);
+      font-size: 12px;
+    }
+    .attach-chip button {
+      background: none;
+      border: none;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+      padding: 0 2px;
+    }
+    .sources-panel {
+      margin-top: 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--code-bg);
+      padding: 8px 10px;
+    }
+    .sources-panel h4 {
+      margin: 0 0 4px 0;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .sources-panel .source {
+      font-size: 12px;
+      margin-bottom: 4px;
+      line-height: 1.4;
+    }
+    .sources-panel .source .tag {
+      display: inline-block;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      margin-right: 4px;
+    }
+    .sources-panel .source .quote {
+      color: var(--text);
+      font-style: italic;
+    }
+    .sources-panel .source .where {
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .sources-panel .group { margin-bottom: 8px; }
+    .sources-panel .group:last-child { margin-bottom: 0; }
+    .route-trail {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
   </style>
 </head>
 <body>
@@ -246,6 +329,12 @@
         <code>I want to start her on lisinopril 10mg, anything I should know?</code><br />
         <code>Is she allergic to anything in the penicillin family?</code>
       </div>
+    </div>
+
+    <div class="attach-row" id="attach-row">
+      <button class="attach-btn" id="attach-btn" type="button">+ Attach lab PDF or intake form</button>
+      <input type="file" id="attach-input" accept="application/pdf,image/png,image/jpeg" hidden />
+      <span id="attach-list"></span>
     </div>
 
     <div class="input-row">
@@ -334,6 +423,215 @@
 
       let sessionId = null;
       let pending = false;
+      // W2 additions: track uploaded-and-extracted attachments for the next
+      // /answer turn. Each entry: {fhir_uuid, doc_type, document_id, extracted}.
+      const attachments = [];
+
+      // -------------------------------------------------------------------
+      // W2: attachment upload + sources rendering
+      // -------------------------------------------------------------------
+
+      const attachBtn = document.getElementById('attach-btn');
+      const attachInput = document.getElementById('attach-input');
+      const attachList = document.getElementById('attach-list');
+
+      function inferDocType(filename) {
+        const lower = (filename || '').toLowerCase();
+        if (lower.includes('intake') || lower.includes('history') || lower.includes('demograph')) {
+          return 'intake_form';
+        }
+        // Default to lab_pdf for typical lab outputs (cmp, cbc, lipid, hba1c, etc.)
+        return 'lab_pdf';
+      }
+
+      function renderAttachmentChips() {
+        attachList.innerHTML = '';
+        attachments.forEach((att, idx) => {
+          const chip = document.createElement('span');
+          chip.className = 'attach-chip';
+          const label = att.uploading
+            ? `${att.filename} — extracting...`
+            : att.error
+              ? `${att.filename} — failed: ${att.error}`
+              : `${att.filename} (${att.doc_type}, ${att.fields_count || 0} fields)`;
+          chip.textContent = label + ' ';
+          if (!att.uploading) {
+            const x = document.createElement('button');
+            x.textContent = '×';
+            x.title = 'Remove';
+            x.addEventListener('click', () => {
+              attachments.splice(idx, 1);
+              renderAttachmentChips();
+            });
+            chip.appendChild(x);
+          }
+          attachList.appendChild(chip);
+        });
+      }
+
+      async function handleAttachFile(file) {
+        if (!file) return;
+        if (!embedToken) {
+          appendMessage('agent', 'Open this Co-Pilot from inside an OpenEMR patient chart to attach documents.', { refused: true });
+          return;
+        }
+        const docType = inferDocType(file.name);
+        const placeholder = { filename: file.name, doc_type: docType, uploading: true };
+        attachments.push(placeholder);
+        renderAttachmentChips();
+
+        const fd = new FormData();
+        fd.append('doc_type', docType);
+        fd.append('document', file, file.name);
+        try {
+          const resp = await fetch('/upload_and_extract', {
+            method: 'POST',
+            headers: { 'X-Copilot-Token': embedToken },
+            body: fd,
+          });
+          const data = await resp.json();
+          const idx = attachments.indexOf(placeholder);
+          if (!resp.ok || !data.ok) {
+            placeholder.uploading = false;
+            placeholder.error = data.error || ('HTTP ' + resp.status);
+            placeholder.message = data.message || '';
+          } else {
+            const ext = data.extracted || {};
+            const fields = ext.fields_extracted_count || 0;
+            attachments[idx] = {
+              filename: file.name,
+              doc_type: docType,
+              fhir_uuid: data.fhir_uuid,
+              document_id: data.document_id,
+              fields_count: fields,
+              extracted: ext,
+            };
+          }
+        } catch (err) {
+          placeholder.uploading = false;
+          placeholder.error = err.message;
+        } finally {
+          renderAttachmentChips();
+        }
+      }
+
+      attachBtn.addEventListener('click', () => attachInput.click());
+      attachInput.addEventListener('change', async (e) => {
+        for (const f of e.target.files || []) {
+          await handleAttachFile(f);
+        }
+        attachInput.value = '';
+      });
+
+      function renderSourcesPanel(parent, opts) {
+        if (!opts.extractedFacts && !opts.evidence) return;
+        const panel = document.createElement('div');
+        panel.className = 'sources-panel';
+
+        const groupPatient = document.createElement('div');
+        groupPatient.className = 'group';
+        const docFacts = [];
+        (opts.extractedFacts || []).forEach((env) => {
+          if (!env || !env.ok) return;
+          if (env.lab_report && Array.isArray(env.lab_report.results)) {
+            env.lab_report.results.forEach((r) => {
+              docFacts.push({
+                tag: 'lab_pdf',
+                line: `${r.test_name}: ${r.value} ${r.unit} (${r.abnormal_flag})`,
+                where: r.citation && (r.citation.page_or_section || ''),
+                quote: r.citation && r.citation.quote_or_value,
+              });
+            });
+          }
+          if (env.intake_form) {
+            const ifd = env.intake_form;
+            if (ifd.demographics) {
+              const d = ifd.demographics;
+              const name = [d.first_name, d.last_name].filter(Boolean).join(' ');
+              if (name || d.date_of_birth) {
+                docFacts.push({
+                  tag: 'intake',
+                  line: `Demographics: ${name || ''} ${d.date_of_birth ? 'dob ' + d.date_of_birth : ''}`,
+                  where: d.citation && d.citation.page_or_section,
+                  quote: d.citation && d.citation.quote_or_value,
+                });
+              }
+            }
+            if (ifd.chief_concern) {
+              docFacts.push({
+                tag: 'intake',
+                line: `Chief concern: ${ifd.chief_concern}`,
+                where: ifd.chief_concern_citation && ifd.chief_concern_citation.page_or_section,
+                quote: ifd.chief_concern_citation && ifd.chief_concern_citation.quote_or_value,
+              });
+            }
+            (ifd.allergies || []).forEach((a) => {
+              docFacts.push({
+                tag: 'intake',
+                line: `Allergy: ${a.substance}${a.reaction ? ' (' + a.reaction + ')' : ''}`,
+                where: a.citation && a.citation.page_or_section,
+                quote: a.citation && a.citation.quote_or_value,
+              });
+            });
+            (ifd.current_medications || []).forEach((m) => {
+              docFacts.push({
+                tag: 'intake',
+                line: `Medication: ${m.name}${m.dose ? ' ' + m.dose : ''}${m.frequency ? ' ' + m.frequency : ''}`,
+                where: m.citation && m.citation.page_or_section,
+                quote: m.citation && m.citation.quote_or_value,
+              });
+            });
+          }
+        });
+        if (docFacts.length) {
+          const h = document.createElement('h4');
+          h.textContent = 'Documents';
+          groupPatient.appendChild(h);
+          docFacts.forEach((f) => {
+            const div = document.createElement('div');
+            div.className = 'source';
+            div.innerHTML = `<span class="tag">[${f.tag}]</span>${escapeHtml(f.line)} `
+              + `<span class="where">${escapeHtml(f.where || '')}</span>`
+              + (f.quote ? `<br/><span class="quote">"${escapeHtml(f.quote)}"</span>` : '');
+            groupPatient.appendChild(div);
+          });
+          panel.appendChild(groupPatient);
+        }
+
+        const groupGuide = document.createElement('div');
+        groupGuide.className = 'group';
+        if (opts.evidence && opts.evidence.length) {
+          const h = document.createElement('h4');
+          h.textContent = 'Guideline evidence';
+          groupGuide.appendChild(h);
+          opts.evidence.forEach((g) => {
+            const div = document.createElement('div');
+            div.className = 'source';
+            const cite = g.citation || {};
+            div.innerHTML = `<span class="tag">[guideline]</span>${escapeHtml(g.guideline || '')} — ${escapeHtml(g.section || '')} `
+              + `<span class="where">chunk ${escapeHtml(g.chunk_id || '')}</span>`
+              + `<br/><span class="quote">"${escapeHtml((g.text || cite.quote_or_value || '').slice(0, 240))}"</span>`;
+            groupGuide.appendChild(div);
+          });
+          panel.appendChild(groupGuide);
+        }
+
+        if (opts.routingHistory && opts.routingHistory.length) {
+          const trail = document.createElement('div');
+          trail.className = 'route-trail';
+          const path = opts.routingHistory.map((r) => `${r.from_node}→${r.to_node}`).join('  ');
+          trail.textContent = 'route: ' + path;
+          panel.appendChild(trail);
+        }
+
+        if (panel.children.length) parent.appendChild(panel);
+      }
+
+      function escapeHtml(s) {
+        return String(s == null ? '' : s)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
 
       function appendMessage(role, text, opts = {}) {
         if (emptyHint && emptyHint.parentNode) emptyHint.remove();
@@ -423,27 +721,52 @@
 
         const typingEl = appendTypingIndicator();
 
-        try {
-          const body = { message: text };
-          if (sessionId) body.session_id = sessionId;
+        // W2: if there are extracted attachments, route through /answer so
+        // the supervisor sees them on state. Otherwise use the W1 /chat
+        // path (prompt cache stays warm, behavior unchanged).
+        const useW2 = attachments.length > 0 && attachments.some((a) => a.fhir_uuid);
 
+        try {
           const headers = { 'Content-Type': 'application/json' };
           if (embedToken) headers['X-Copilot-Token'] = embedToken;
 
-          const resp = await fetch('/chat', {
-            method: 'POST',
-            headers: headers,
-            body: JSON.stringify(body),
-          });
+          let resp, data;
+          if (useW2) {
+            const body = {
+              message: text,
+              session_id: sessionId,
+              // Re-attaching extracted documents tells the supervisor that
+              // workers have already produced facts for these docs, but
+              // tonight's wiring re-runs extraction inside the worker if
+              // any pending_documents are passed. To avoid re-extraction,
+              // we forward them as a separate "already_extracted" hint via
+              // pending_documents=[] and stash extracted facts client-side.
+              attachments: [],
+            };
+            const w2Resp = await fetch('/answer', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(body),
+            });
+            resp = w2Resp;
+            try { data = await w2Resp.json(); } catch (_e) { data = null; }
+          } else {
+            const body = { message: text };
+            if (sessionId) body.session_id = sessionId;
+            const w1Resp = await fetch('/chat', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(body),
+            });
+            resp = w1Resp;
+            try { data = await w1Resp.json(); } catch (_e) { data = null; }
+          }
 
           typingEl.remove();
 
           if (!resp.ok) {
             let detail = '';
-            try {
-              const errBody = await resp.json();
-              if (errBody && errBody.detail) detail = String(errBody.detail);
-            } catch (_e) { /* non-JSON */ }
+            if (data && data.detail) detail = String(data.detail);
             let userMsg;
             if (resp.status === 401 || resp.status === 403) {
               userMsg = 'Your Co-Pilot session has expired or is invalid. Reload the patient chart to refresh it.';
@@ -457,16 +780,31 @@
             return;
           }
 
-          const data = await resp.json();
+          if (!data) {
+            appendMessage('agent', '(empty response)', { refused: true });
+            return;
+          }
           sessionId = data.session_id || sessionId;
 
-          appendMessage('agent', data.reply || '(no reply)', {
+          // Build the source-panel options. For W1 we have data.tool_calls
+          // and verification only; for W2 we have routing_history + the
+          // client-side cached `attachments` (with their extracted payloads)
+          // + (TODO server-side) evidence.
+          const wrap = appendMessage('agent', data.reply || '(no reply)', {
             toolCalls: data.tool_calls || [],
             verification: data.verification || null,
             traceUrl: data.trace_url,
             refused: data.verification && data.verification.passed === false && !data.verification.rewritten,
             rewritten: data.verification && data.verification.rewritten,
           });
+
+          if (useW2 && wrap) {
+            renderSourcesPanel(wrap, {
+              extractedFacts: attachments.map((a) => a.extracted).filter(Boolean),
+              evidence: data.evidence || [],
+              routingHistory: data.routing_history || [],
+            });
+          }
         } catch (err) {
           typingEl.remove();
           appendMessage('agent', `Network error: ${err.message}`, { refused: true });

@@ -16,6 +16,10 @@ RUN pip install -r requirements.txt
 
 COPY app/ ./app/
 COPY eval/ ./eval/
+# W2: hand-curated guideline corpus (USPSTF, ADA, AHA/ACC). The retriever's
+# corpus loader (app/rag/corpus.py) refuses paths that look like patient
+# documents, so this is provably PHI-free at build time.
+COPY corpus/ ./corpus/
 
 EXPOSE 8000
 

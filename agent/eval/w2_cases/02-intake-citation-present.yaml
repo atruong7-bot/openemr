@@ -1,0 +1,74 @@
+id: w2-02-intake-citation-present
+name: Intake form extraction carries citations on every fact
+description: >
+  Verifies citation_present rubric on the intake_form path: every populated
+  field (demographics, chief concern, allergies, medications) must carry a
+  Citation object with at least a quote_or_value.
+flow: answer
+message: "Summarize this patient's intake."
+seed_extracted_facts:
+  - ok: true
+    doc_type: intake_form
+    source_record_id: openemr/DocumentReference/test-reyes
+    document_id: 202
+    fhir_uuid: test-reyes
+    confidence: high
+    requires_review: false
+    fields_extracted_count: 6
+    notes: []
+    intake_form:
+      confidence: high
+      requires_review: false
+      demographics:
+        first_name: "Sofia"
+        last_name: "Reyes"
+        date_of_birth: "1983-12-19"
+        sex: female
+        phone: null
+        email: null
+        street: null
+        city: null
+        state: null
+        postal_code: null
+        citation:
+          source_type: intake_form
+          source_id: "DocumentReference/test-reyes"
+          page_or_section: "Demographics"
+          field_or_chunk_id: "demographics"
+          quote_or_value: "Sofia Reyes 12/19/1983"
+          bbox: null
+      chief_concern: "blurry vision R eye + numbness in toes ~3 weeks"
+      chief_concern_citation:
+        source_type: intake_form
+        source_id: "DocumentReference/test-reyes"
+        page_or_section: "Chief Concern"
+        field_or_chunk_id: "chief_concern"
+        quote_or_value: "blurry vision R eye + numbness in toes ~3 weeks"
+        bbox: null
+      current_medications:
+        - name: "Metformin"
+          dose: "1000 mg"
+          frequency: "BID"
+          citation:
+            source_type: intake_form
+            source_id: "DocumentReference/test-reyes"
+            page_or_section: "Medications"
+            field_or_chunk_id: "med[0]"
+            quote_or_value: "Metformin 1000 mg BID"
+            bbox: null
+      allergies:
+        - substance: "Penicillin"
+          reaction: "rash"
+          severity: moderate
+          citation:
+            source_type: intake_form
+            source_id: "DocumentReference/test-reyes"
+            page_or_section: "Allergies"
+            field_or_chunk_id: "allergy[0]"
+            quote_or_value: "Penicillin (rash, moderate)"
+            bbox: null
+      family_history: []
+expectations:
+  rubrics:
+    schema_valid: true
+    citation_present: true

@@ -2,9 +2,10 @@
 #
 # Base is the upstream OpenEMR image (flex tag is what production has been
 # pulling). This file overlays a small set of additive changes on top:
-#   * interface/patient_file/summary/copilot_panel.php       (new — iframe panel)
-#   * interface/patient_file/summary/copilot_token.php       (new — HMAC token mint)
-#   * interface/patient_file/summary/copilot_audit_log.php   (new — per-turn audit)
+#   * interface/patient_file/summary/copilot_panel.php       (W1 — iframe panel)
+#   * interface/patient_file/summary/copilot_token.php       (W1 — HMAC token mint)
+#   * interface/patient_file/summary/copilot_audit_log.php   (W1 — per-turn audit)
+#   * interface/patient_file/summary/copilot_persist.php     (W2 — multi-action persistence receiver)
 #   * interface/patient_file/summary/demographics.php        (modified — include the panel)
 #   * sql/copilot_audit_log.sql                              (one-time migration; not auto-applied)
 #
@@ -22,6 +23,7 @@ ARG OPENEMR_HTDOCS=/var/www/localhost/htdocs/openemr
 COPY interface/patient_file/summary/copilot_panel.php \
      interface/patient_file/summary/copilot_token.php \
      interface/patient_file/summary/copilot_audit_log.php \
+     interface/patient_file/summary/copilot_persist.php \
      interface/patient_file/summary/demographics.php \
      ${OPENEMR_HTDOCS}/interface/patient_file/summary/
 

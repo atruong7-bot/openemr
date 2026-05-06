@@ -4,11 +4,17 @@ Exposes:
   GET  /              - the static single-page chat UI
   GET  /healthz       - liveness probe (used by Railway)
   GET  /readyz        - readiness probe (validates env config is present)
-  POST /chat          - one agent turn: input message + session_id -> response
+  POST /chat          - W1 path: one agent turn (input message + session_id -> response)
+  POST /extract       - W2: extract a single uploaded document (lab_pdf or intake_form)
+  POST /answer        - W2: full supervisor + workers + finalizer + verifier
 
-The chat handler delegates to the LangGraph agent in `app.agent.graph`. This
-file only owns HTTP concerns: parsing, dispatching, error mapping. Actual
-orchestration lives downstream.
+The W1 chat handler delegates to the hand-rolled tool loop in
+`app.agent.graph` (unchanged so the prompt-cache key is preserved). The W2
+handlers run the LangGraph state machine in `app.agent.w2_graph`. Both
+share the same trust boundary (HMAC embed token).
+
+This file only owns HTTP concerns: parsing, dispatching, error mapping.
+Actual orchestration lives downstream.
 """
 from __future__ import annotations
 
@@ -17,7 +23,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,6 +35,7 @@ from app.audit import build_payload as build_audit_payload, schedule as schedule
 from app.auth import EmbedPrincipal, require_embed_principal
 from app.config import get_settings
 from app.logging_setup import configure_logging, get_logger
+from app.tools.document_tools import attach_and_extract
 from app.tools.openemr_client import OpenEMRAuthError, get_openemr_client
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -141,6 +148,16 @@ async def readyz() -> JSONResponse:
 
     components["openemr_token_endpoint"] = openemr_status
 
+    # W2 components — reported but NOT gating. Operators can deploy with no
+    # OpenAI/Cohere keys and the agent stays "ready" — RAG is degraded but
+    # /chat and /extract still work. This is the lowest-risk way to add new
+    # subsystems to a deployed service.
+    components["w2"] = {
+        "openai_embedding_configured": settings.openai_embedding_enabled,
+        "cohere_configured": settings.cohere_enabled,  # Thursday work; advisory only
+        "rag_corpus_path": settings.rag_corpus_path,
+    }
+
     ready = (
         components["anthropic"]
         and components["openemr_configured"]
@@ -222,4 +239,274 @@ async def chat(
         ],
         verification=result.verification.to_dict() if result.verification else {"status": "skipped"},
         trace_url=result.trace_url,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Week 2 endpoints — extract + answer
+# ---------------------------------------------------------------------------
+
+
+class ExtractRequest(BaseModel):
+    """One document to extract.
+
+    The browser uploads the file via /interface/patient_file/summary/copilot_persist.php
+    (action=doc_upload) — that endpoint returns `document_id` and `fhir_uuid`.
+    The browser then calls this endpoint with those identifiers; we fetch
+    the bytes from FHIR Binary and run the extraction.
+    """
+
+    fhir_uuid: str = Field(..., min_length=8, max_length=64)
+    doc_type: str = Field(..., pattern="^(lab_pdf|intake_form)$")
+
+
+class ExtractResponse(BaseModel):
+    ok: bool
+    extracted: dict[str, Any] | None = None
+    persisted: dict[str, Any] | None = None
+    error: str | None = None
+    message: str | None = None
+    source_record_id: str | None = None
+    document_id: int | None = None
+    fhir_uuid: str | None = None
+
+
+@app.post("/extract", response_model=ExtractResponse)
+async def extract(
+    req: ExtractRequest,
+    principal: EmbedPrincipal = Depends(require_embed_principal),
+    x_copilot_token: str | None = Header(default=None, alias="X-Copilot-Token"),
+) -> ExtractResponse:
+    """Extract structured facts from a document already uploaded to OpenEMR.
+
+    Use this endpoint when the document already lives in OpenEMR (e.g. a
+    follow-up "re-extract this lab" turn). Use `/upload_and_extract` for the
+    common case where the browser is uploading a fresh file.
+    """
+    log = get_logger("extract")
+    log.info(
+        "extract_request",
+        user_id=principal.user_id,
+        patient_pid=principal.patient_pid,
+        doc_type=req.doc_type,
+        fhir_uuid=req.fhir_uuid,
+    )
+
+    result = await attach_and_extract(
+        patient_id=principal.patient_pid,
+        file_path=req.fhir_uuid,
+        doc_type=req.doc_type,
+        embed_token=x_copilot_token,
+    )
+
+    return ExtractResponse(
+        ok=bool(result.get("ok")),
+        extracted=(result.get("data") or {}).get("extracted"),
+        persisted=(result.get("data") or {}).get("persisted"),
+        error=result.get("error"),
+        message=result.get("message"),
+        source_record_id=result.get("source_record_id"),
+    )
+
+
+@app.post("/upload_and_extract", response_model=ExtractResponse)
+async def upload_and_extract(
+    doc_type: str = Form(...),
+    document: UploadFile = File(...),
+    principal: EmbedPrincipal = Depends(require_embed_principal),
+    x_copilot_token: str | None = Header(default=None, alias="X-Copilot-Token"),
+) -> ExtractResponse:
+    """End-to-end: browser uploads a file -> agent forwards to copilot_persist.php
+    (action=doc_upload) to land it in OpenEMR -> agent extracts -> agent
+    persists derived facts via copilot_persist.php (action=lab_results /
+    action=intake_form).
+
+    This avoids needing CORS on the OpenEMR-side persist endpoint — all
+    cross-service POSTs originate from the agent server, not the browser.
+    """
+    log = get_logger("upload_and_extract")
+    if doc_type not in ("lab_pdf", "intake_form"):
+        raise HTTPException(status_code=400, detail="bad_doc_type")
+    if x_copilot_token is None:
+        raise HTTPException(status_code=401, detail="missing_token")
+
+    file_bytes = await document.read()
+    filename = document.filename or "document"
+    mime = document.content_type or "application/octet-stream"
+
+    log.info(
+        "upload_and_extract_start",
+        user_id=principal.user_id,
+        patient_pid=principal.patient_pid,
+        doc_type=doc_type,
+        filename=filename,
+        mime=mime,
+        size=len(file_bytes),
+    )
+
+    # 1. Forward the multipart upload to copilot_persist.php (action=doc_upload).
+    import httpx
+
+    settings = get_settings()
+    persist_base = settings.openemr_persist_endpoint or (
+        (settings.openemr_base_url or "").rstrip("/")
+        + "/interface/patient_file/summary/copilot_persist.php"
+    )
+    if not persist_base.startswith("http"):
+        raise HTTPException(status_code=503, detail="persist_endpoint_not_configured")
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as http:
+            upload_resp = await http.post(
+                persist_base,
+                headers={"X-Copilot-Token": x_copilot_token},
+                data={"action": "doc_upload", "doc_type": doc_type},
+                files={"document": (filename, file_bytes, mime)},
+            )
+    except httpx.HTTPError as exc:
+        log.warning("upload_forward_network_error", error=str(exc))
+        return ExtractResponse(
+            ok=False, error="network", message="Failed to upload to OpenEMR."
+        )
+    if upload_resp.status_code != 200:
+        log.warning(
+            "upload_forward_http_error",
+            status_code=upload_resp.status_code,
+            body=upload_resp.text[:200],
+        )
+        return ExtractResponse(
+            ok=False,
+            error="upload_failed",
+            message=f"OpenEMR returned {upload_resp.status_code} on upload.",
+        )
+
+    upload_payload = upload_resp.json()
+    document_id = upload_payload.get("document_id")
+    fhir_uuid = upload_payload.get("fhir_uuid")
+    if not fhir_uuid:
+        return ExtractResponse(
+            ok=False,
+            error="upload_failed",
+            message="OpenEMR did not return a FHIR uuid for the upload.",
+        )
+
+    # 2. Run extraction + persistence using the now-stored document.
+    result = await attach_and_extract(
+        patient_id=principal.patient_pid,
+        file_path=fhir_uuid,
+        doc_type=doc_type,
+        embed_token=x_copilot_token,
+    )
+    return ExtractResponse(
+        ok=bool(result.get("ok")),
+        extracted=(result.get("data") or {}).get("extracted"),
+        persisted=(result.get("data") or {}).get("persisted"),
+        error=result.get("error"),
+        message=result.get("message"),
+        source_record_id=result.get("source_record_id"),
+        document_id=document_id,
+        fhir_uuid=fhir_uuid,
+    )
+
+
+class AnswerRequest(BaseModel):
+    """One W2 supervisor turn.
+
+    Optional `attachments` is a list of {fhir_uuid, doc_type} pairs that the
+    supervisor will dispatch to the intake_extractor worker before
+    answering. Same shape the /extract endpoint uses, just batched.
+    """
+
+    message: str = Field(..., min_length=1, max_length=8000)
+    session_id: str | None = None
+    attachments: list[dict[str, str]] = Field(default_factory=list)
+
+
+class AnswerResponse(BaseModel):
+    session_id: str
+    reply: str
+    routing_history: list[dict[str, Any]] = Field(default_factory=list)
+    extracted_count: int = 0
+    evidence_count: int = 0
+    extracted_facts: list[dict[str, Any]] = Field(default_factory=list)
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    verification: dict[str, Any] = Field(default_factory=dict)
+    trace_url: str | None = None
+
+
+@app.post("/answer", response_model=AnswerResponse)
+async def answer(
+    req: AnswerRequest,
+    principal: EmbedPrincipal = Depends(require_embed_principal),
+    x_copilot_token: str | None = Header(default=None, alias="X-Copilot-Token"),
+) -> AnswerResponse:
+    """Run the W2 supervisor + workers + finalizer + verifier graph."""
+    from app.agent.w2_graph import get_w2_graph
+
+    log = get_logger("answer")
+    session_id = req.session_id or str(uuid.uuid4())
+
+    # Build initial state. patient_pid comes from the embed token (not from
+    # any client field) — same trust posture as /chat.
+    pending: list[dict[str, Any]] = []
+    for att in req.attachments:
+        if (
+            isinstance(att, dict)
+            and isinstance(att.get("fhir_uuid"), str)
+            and att.get("doc_type") in ("lab_pdf", "intake_form")
+        ):
+            pending.append(
+                {
+                    "fhir_uuid": att["fhir_uuid"],
+                    "doc_type": att["doc_type"],
+                    "document_id": att.get("document_id"),
+                }
+            )
+
+    initial_state: dict[str, Any] = {
+        "messages": [{"role": "user", "content": req.message}],
+        "patient_pid": principal.patient_pid,
+        "pending_documents": pending,
+        "extracted_facts": [],
+        "evidence": [],
+        "routing_history": [],
+        "session_id": session_id,
+        "eval_case_id": None,
+        "embed_token": x_copilot_token,
+        "reply": None,
+        "revised_reply": None,
+    }
+
+    log.info(
+        "answer_request",
+        user_id=principal.user_id,
+        patient_pid=principal.patient_pid,
+        attachments=len(pending),
+        message_length=len(req.message),
+    )
+
+    graph = get_w2_graph()
+    final_state = await graph.ainvoke(
+        initial_state,
+        config={"recursion_limit": 16},
+    )
+
+    # Serialize Pydantic objects to JSON-friendly dicts. The state mixes
+    # plain dicts (RoutingDecision) and Pydantic models (ExtractedDocument,
+    # GuidelineEvidence) — only the latter need .model_dump().
+    def _maybe_dump(obj: Any) -> dict[str, Any]:
+        if hasattr(obj, "model_dump"):
+            return obj.model_dump(mode="json")
+        return obj
+
+    return AnswerResponse(
+        session_id=session_id,
+        reply=final_state.get("reply") or "(no response)",
+        routing_history=final_state.get("routing_history") or [],
+        extracted_count=len(final_state.get("extracted_facts") or []),
+        evidence_count=len(final_state.get("evidence") or []),
+        extracted_facts=[_maybe_dump(e) for e in (final_state.get("extracted_facts") or [])],
+        evidence=[_maybe_dump(e) for e in (final_state.get("evidence") or [])],
+        verification={},  # finalizer already ran the verifier; surface in trace, not body
+        trace_url=None,
     )

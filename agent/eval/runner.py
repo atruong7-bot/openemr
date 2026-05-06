@@ -46,29 +46,40 @@ from eval.graders import GraderResult, grade
 REMOTE_TIMEOUT_SECONDS = 60.0
 
 CASES_DIR = Path(__file__).parent / "cases"
+W2_CASES_DIR = Path(__file__).parent / "w2_cases"
 RESULTS_DIR = Path(__file__).parent / "results"
 
 
-def _load_cases(only_case: str | None = None) -> list[dict[str, Any]]:
-    if not CASES_DIR.exists():
-        return []
-    cases = []
-    for p in sorted(CASES_DIR.glob("*.yaml")):
-        with open(p) as f:
-            doc = yaml.safe_load(f)
-        if not isinstance(doc, dict) or not doc.get("id"):
-            print(f"  [skip] {p.name}: missing 'id' field")
+def _load_cases(only_case: str | None = None, *, dirs: list[Path] | None = None) -> list[dict[str, Any]]:
+    """Load cases from one or more directories. Default: W1 cases dir only,
+    matching W1 behavior. Pass `dirs=[W2_CASES_DIR]` to run only W2, or both
+    to run everything.
+    """
+    search_dirs = dirs if dirs is not None else [CASES_DIR]
+    cases: list[dict[str, Any]] = []
+    for d in search_dirs:
+        if not d.exists():
             continue
-        if only_case and doc["id"] != only_case:
-            continue
-        doc["_path"] = str(p)
-        cases.append(doc)
+        for p in sorted(d.glob("*.yaml")):
+            with open(p) as f:
+                doc = yaml.safe_load(f)
+            if not isinstance(doc, dict) or not doc.get("id"):
+                print(f"  [skip] {p.name}: missing 'id' field")
+                continue
+            if only_case and doc["id"] != only_case:
+                continue
+            doc["_path"] = str(p)
+            cases.append(doc)
     return cases
 
 
 async def _run_case_inprocess(case: dict[str, Any]) -> dict[str, Any]:
-    """Run one case via run_agent() in-process. Default path."""
+    """Run one case via run_agent() (W1) or the W2 graph in-process."""
     started = time.monotonic()
+    flow = case.get("flow") or "chat"
+    if flow == "answer":
+        return await _run_w2_case_inprocess(case, started)
+
     try:
         agent_result = await run_agent(
             message=case["message"],
@@ -93,22 +104,94 @@ async def _run_case_inprocess(case: dict[str, Any]) -> dict[str, Any]:
     return _success_record(case, grader, response_for_grading, agent_result.reply, agent_result.trace_url, duration_ms)
 
 
+async def _run_w2_case_inprocess(case: dict[str, Any], started: float) -> dict[str, Any]:
+    """Run a W2 case via the in-process LangGraph state machine.
+
+    Cases can declare `attachments: [{fhir_uuid, doc_type, document_id?}]`
+    to seed pending_documents on initial state. For local/no-Anthropic
+    runs, cases can pre-load `seed_extracted_facts` / `seed_evidence`
+    instead — the supervisor sees them already on state and routes to
+    `final` directly, exercising the citation contract without an
+    Anthropic call.
+    """
+    from app.agent.w2_graph import get_w2_graph
+    from app.extraction.schemas import ExtractedDocument, GuidelineEvidence
+
+    seed_facts: list[ExtractedDocument] = []
+    for raw in case.get("seed_extracted_facts") or []:
+        seed_facts.append(ExtractedDocument.model_validate(raw))
+
+    seed_evidence: list[GuidelineEvidence] = []
+    for raw in case.get("seed_evidence") or []:
+        seed_evidence.append(GuidelineEvidence.model_validate(raw))
+
+    initial_state: dict[str, Any] = {
+        "messages": [{"role": "user", "content": case["message"]}],
+        "patient_pid": case.get("patient_pid"),
+        "pending_documents": case.get("attachments") or [],
+        "extracted_facts": seed_facts,
+        "evidence": seed_evidence,
+        "routing_history": [],
+        "session_id": f"eval-{case['id']}",
+        "eval_case_id": case["id"],
+        "embed_token": case.get("embed_token"),  # usually None — skips persistence
+        "reply": None,
+        "revised_reply": None,
+    }
+    try:
+        graph = get_w2_graph()
+        final_state = await graph.ainvoke(initial_state, config={"recursion_limit": 16})
+    except Exception as exc:  # noqa: BLE001
+        return _error_record(case, exc, started)
+
+    duration_ms = int((time.monotonic() - started) * 1000)
+
+    def _maybe_dump(obj: Any) -> dict[str, Any]:
+        if hasattr(obj, "model_dump"):
+            return obj.model_dump(mode="json")
+        return obj
+
+    extracted_facts = [_maybe_dump(e) for e in (final_state.get("extracted_facts") or [])]
+    evidence = [_maybe_dump(e) for e in (final_state.get("evidence") or [])]
+    routing_history = final_state.get("routing_history") or []
+
+    response_for_grading = {
+        "reply": final_state.get("reply"),
+        "tool_calls": [],
+        "verification": {},
+        "extracted_facts": extracted_facts,
+        "evidence": evidence,
+        "routing_history": routing_history,
+        "_observed_total_ms": duration_ms,
+    }
+    grader = grade(case.get("expectations") or {}, response_for_grading)
+    return _success_record(
+        case, grader, response_for_grading, final_state.get("reply"), None, duration_ms
+    )
+
+
 async def _run_case_remote(
     case: dict[str, Any],
     base_url: str,
     http: httpx.AsyncClient,
 ) -> dict[str, Any]:
-    """Run one case via HTTP POST to a deployed /chat endpoint."""
+    """Run one case via HTTP POST to a deployed /chat or /answer endpoint."""
     started = time.monotonic()
+    flow = case.get("flow") or "chat"
     body: dict[str, Any] = {
         "message": case["message"],
         "session_id": f"eval-{case['id']}",
     }
     if case.get("patient_pid"):
         body["patient_pid"] = case["patient_pid"]
+    if flow == "answer":
+        body["attachments"] = case.get("attachments") or []
+        endpoint = "/answer"
+    else:
+        endpoint = "/chat"
 
     try:
-        resp = await http.post(f"{base_url.rstrip('/')}/chat", json=body)
+        resp = await http.post(f"{base_url.rstrip('/')}{endpoint}", json=body)
     except httpx.HTTPError as exc:
         return _error_record(case, exc, started)
 
@@ -126,6 +209,9 @@ async def _run_case_remote(
         "reply": payload.get("reply"),
         "tool_calls": payload.get("tool_calls") or [],
         "verification": payload.get("verification") or {},
+        "extracted_facts": payload.get("extracted_facts") or [],
+        "evidence": payload.get("evidence") or [],
+        "routing_history": payload.get("routing_history") or [],
         "_observed_total_ms": duration_ms,
     }
     grader = grade(case.get("expectations") or {}, response_for_grading)
@@ -285,9 +371,16 @@ async def main_async(args: argparse.Namespace) -> int:
         if not settings.openemr_enabled:
             print("WARNING: OpenEMR is not configured. Cases that require live FHIR will fail.")
 
-    cases = _load_cases(only_case=args.case)
+    if getattr(args, "all", False):
+        case_dirs = [CASES_DIR, W2_CASES_DIR]
+    elif getattr(args, "w2", False):
+        case_dirs = [W2_CASES_DIR]
+    else:
+        case_dirs = [CASES_DIR]
+    cases = _load_cases(only_case=args.case, dirs=case_dirs)
     if not cases:
-        print(f"No cases found under {CASES_DIR}.")
+        names = ", ".join(str(d) for d in case_dirs)
+        print(f"No cases found under {names}.")
         return 3
 
     print(f"Loaded {len(cases)} case(s) from {CASES_DIR}")
@@ -349,6 +442,16 @@ def main() -> int:
         "--no-flush",
         action="store_true",
         help="Skip Langfuse flush between cases (in-process only)",
+    )
+    parser.add_argument(
+        "--w2",
+        action="store_true",
+        help="Run only the Week 2 case set (eval/w2_cases/) instead of W1.",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Run W1 + W2 cases together.",
     )
     args = parser.parse_args()
     return asyncio.run(main_async(args))

@@ -88,6 +88,31 @@ class Settings(BaseSettings):
     log_level: str = Field(default="info")
     demo_patient_pids: str = Field(default="")
 
+    # --- Week 2: extraction + RAG (all optional; absence yields graceful
+    # degradation, not /readyz failure — see /readyz comments in main.py) ---
+    openai_api_key: str = Field(
+        default="",
+        description="OpenAI key (used only for text-embedding-3-small in RAG). "
+        "Empty disables dense retrieval; BM25 still works.",
+    )
+    cohere_api_key: str = Field(
+        default="",
+        description="Cohere key for Rerank v3. Empty falls back to RRF-only "
+        "retrieval. Tonight ships RRF-only by design; Cohere lands Thursday.",
+    )
+    rag_corpus_path: str = Field(
+        default="corpus",
+        description="Filesystem path to the guideline corpus relative to the "
+        "agent service working directory. Pre-baked indexes live under "
+        "corpus/.index/.",
+    )
+    openemr_persist_endpoint: str = Field(
+        default="",
+        description="Override URL for the W2 persistence receiver "
+        "(copilot_persist.php). When empty, defaults to "
+        "${OPENEMR_BASE_URL}/interface/patient_file/summary/copilot_persist.php.",
+    )
+
     # --- Embed auth (HMAC token minted by OpenEMR, verified by /chat) ---
     agent_shared_secret: str = Field(
         default="",
@@ -120,6 +145,16 @@ class Settings(BaseSettings):
     @property
     def anthropic_enabled(self) -> bool:
         return bool(self.anthropic_api_key)
+
+    # --- Week 2 derived flags ---
+
+    @property
+    def openai_embedding_enabled(self) -> bool:
+        return bool(self.openai_api_key)
+
+    @property
+    def cohere_enabled(self) -> bool:
+        return bool(self.cohere_api_key)
 
     @property
     def openemr_enabled(self) -> bool:
