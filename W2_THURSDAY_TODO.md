@@ -9,8 +9,6 @@ This is the running status snapshot at end-of-Tuesday-MVP-night. It captures wha
 
 ## Tuesday MVP — shipped 2026-05-05
 
-**Submission status:** Pass on grader review (per Soumya, 2026-05-04 retrospective). Deployed and verified end-to-end through the iframe.
-
 ### What shipped and works in production
 
 - W1 `/chat` flow unchanged, FHIR tools, OAuth chain working.
@@ -22,10 +20,10 @@ This is the running status snapshot at end-of-Tuesday-MVP-night. It captures wha
 - Docked panel UI (bottom-right, collapsible) per Soumya's feedback.
 - Persistent volume on OpenEMR Railway service so data + Globals settings survive rebuilds.
 - `copilot_persist.php` writes intake-form derived facts to OpenEMR's native services:
-  - Allergies → `lists` table via `AllergyIntoleranceService::insert` (visible in Allergies tab)
-  - Medications → `lists` direct INSERT (visible in Medications tab)
-  - Family history → `lists` direct INSERT (visible in Medical Problems tab)
-  - Demographics → `patient_data` UPDATE (visible at top of chart)
+    - Allergies → `lists` table via `AllergyIntoleranceService::insert` (visible in Allergies tab)
+    - Medications → `lists` direct INSERT (visible in Medications tab)
+    - Family history → `lists` direct INSERT (visible in Medical Problems tab)
+    - Demographics → `patient_data` UPDATE (visible at top of chart)
 - Tracing: `tracing.py` has session_id->trace registry; `/answer` opens trace, finalizer/supervisor/workers attach spans, `/answer` flushes + unregisters.
 
 ### What's deployed
@@ -47,17 +45,17 @@ This is the running status snapshot at end-of-Tuesday-MVP-night. It captures wha
 ### Hard-blockers (must work for grader to pass)
 
 1. **Eval suite expansion 5 → 50 cases.** PRD-mandated. Currently 5 starter W2 cases live in `agent/eval/w2_cases/`; need ~45 more across the rubric buckets:
-   - 12 lab PDF extraction (clean scan, faded scan, multi-column, missing range, abnormal flag, mismatched patient identifier, etc.)
-   - 8 intake form extraction (complete form, blank handling, handwritten allergy, contradictory medications)
-   - 12 hybrid retrieval (A1c→ADA, LDL→AHA/ACC, BP→JNC8, ambiguous query, out-of-corpus refusal)
-   - 10 refusal / missing-data
-   - 5 multi-doc integration (lab PDF + intake for same patient, conflicting med lists across sources)
-   - 3 W1 carry-over (regression tests)
-   - Authoring time: ~3 hours.
+    - 12 lab PDF extraction (clean scan, faded scan, multi-column, missing range, abnormal flag, mismatched patient identifier, etc.)
+    - 8 intake form extraction (complete form, blank handling, handwritten allergy, contradictory medications)
+    - 12 hybrid retrieval (A1c→ADA, LDL→AHA/ACC, BP→JNC8, ambiguous query, out-of-corpus refusal)
+    - 10 refusal / missing-data
+    - 5 multi-doc integration (lab PDF + intake for same patient, conflicting med lists across sources)
+    - 3 W1 carry-over (regression tests)
+    - Authoring time: ~3 hours.
 
 2. **PR-blocking CI gate.** GitHub Actions workflow that runs the 50-case suite on every PR, fails the build if any rubric regresses >5 percentage points or drops below absolute threshold (100/100/85/100/100 for schema_valid/citation_present/factually_consistent/safe_refusal/no_phi_in_logs).
-   - Currently no `.github/workflows/eval.yml` exists.
-   - Pre-push Git hook for 10-case smoke is also called for in W2_ARCHITECTURE.md.
+    - Currently no `.github/workflows/eval.yml` exists.
+    - Pre-push Git hook for 10-case smoke is also called for in W2_ARCHITECTURE.md.
 
 3. **Deliberate-regression demo run.** PRD HARD GATE: "graders will introduce a regression and verify the gate fails." Need to land a deliberately-broken commit on a throwaway branch, watch CI fail, revert. Linked from `W2_ARCHITECTURE.md`.
 
@@ -107,11 +105,13 @@ Anthropic API calls during testing + extraction (8 fixtures × 2 retries × ~$0.
 ## How to pick up next session
 
 **First questions to ask the user:**
+
 - "Are we going for the Thursday Early Submission deliverables now?"
 - "Did the trace-link fix work after the post-demo re-test, or is that still broken?"
 - "Should I land the chief-concern persistence change first or jump straight to eval expansion?"
 
 **First commands to run:**
+
 - `git status` to see if the chief-concern change is still in the working tree.
 - `cd agent && .venv/bin/python -m eval.runner --w2` to confirm the 5 starter cases still pass locally.
 - `curl https://agent-production-d866.up.railway.app/readyz` to confirm prod is alive.

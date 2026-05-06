@@ -50,16 +50,20 @@
  *       document_id  = int
  *       demographics = {first_name, last_name, dob, sex, phone, ...}
  *       chief_concern = string
+ *       chief_concern_citation = { page_or_section, ... }
  *       allergies     = [ {substance, reaction, severity, citation} ]
  *       medications   = [ {name, dose, frequency, citation} ]
  *       family_history = [ {relative, condition, citation} ]
  *       requires_review = bool
  *     response:
- *       { allergy_uuids: [], medication_ids: [], demographics_updated }
+ *       { allergy_uuids, medication_ids, family_history_ids,
+ *         demographics_updated, encounter_id, encounter_uuid }
  *     dispatches to:
  *       AllergyIntoleranceService::insert() per allergy
  *       lists insert (type=medication) per medication
- *       PatientService::update() if any demographics changed
+ *       direct UPDATE patient_data for any non-null demographics fields
+ *       form_encounter INSERT + addForm() for chief_concern (visible in
+ *         the patient's encounter timeline as "Reason for visit")
  *
  * Failure surfacing:
  *   - 401 on token failure (missing, malformed, bad signature, expired)
@@ -91,9 +95,12 @@ $ignoreAuth = true;
 
 require_once(__DIR__ . "/../../globals.php");
 
+use OpenEMR\Common\Database\QueryUtils;
 use OpenEMR\Common\Uuid\UuidRegistry;
 use OpenEMR\Services\AllergyIntoleranceService;
 use OpenEMR\Services\DocumentService;
+
+require_once($GLOBALS['srcdir'] . "/forms.inc.php");
 
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
@@ -457,6 +464,59 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
     $medications     = is_array($body['medications'] ?? null) ? $body['medications'] : [];
     $familyHistory   = is_array($body['family_history'] ?? null) ? $body['family_history'] : [];
     $demographics    = is_array($body['demographics'] ?? null) ? $body['demographics'] : [];
+    $chiefConcern    = trim((string) ($body['chief_concern'] ?? ''));
+    $chiefConcernCit = is_array($body['chief_concern_citation'] ?? null) ? $body['chief_concern_citation'] : [];
+
+    // Chief concern: write a form_encounter row whose `reason` carries the
+    // intake's stated complaint, then register it via addForm() so it
+    // appears in the patient's encounter timeline as "Reason for visit".
+    // Skipped silently when the extraction didn't produce a concern.
+    $encounterId = null;
+    $encounterUuid = null;
+    if ($chiefConcern !== '') {
+        try {
+            $encounterId = (int) QueryUtils::generateId();
+            $encounterUuid = (new UuidRegistry(['table_name' => 'form_encounter']))->createUuid();
+            $encounterDate = date('Y-m-d H:i:s');
+            $reasonAnnotated = sprintf(
+                "%s\n\n[Co-Pilot W2 — extracted from DocumentReference/%s page=%s]",
+                $chiefConcern,
+                (string) ($body['fhir_uuid'] ?? ''),
+                (string) ($chiefConcernCit['page_or_section'] ?? '')
+            );
+            sqlInsert(
+                "INSERT INTO form_encounter
+                    (uuid, date, reason, pid, encounter, provider_id, pc_catid, class_code, facility_id)
+                 VALUES (?, ?, ?, ?, ?, ?, 5, 'AMB', 0)",
+                [
+                    $encounterUuid,
+                    $encounterDate,
+                    $reasonAnnotated,
+                    $patientPid,
+                    $encounterId,
+                    $userId,
+                ]
+            );
+            $newPatientFormId = (int) sqlQuery("SELECT LAST_INSERT_ID() AS id")['id'];
+            // Register the encounter in the `forms` table so it shows up in
+            // the patient's encounter list UI. Mirrors the call EncounterService
+            // makes after its own form_encounter INSERT.
+            addForm(
+                $encounterId,
+                "New Patient Encounter",
+                $newPatientFormId,
+                "newpatient",
+                $patientPid,
+                "1",          // authorized
+                $encounterDate,
+                (string) $userId,
+                "Default"
+            );
+        } catch (\Throwable $e) {
+            error_log('copilot_persist[intake_form] chief_concern persist failed: ' . $e->getMessage());
+            $encounterId = null;
+        }
+    }
 
     $allergyService = new AllergyIntoleranceService();
     $allergyUuids = [];
@@ -597,5 +657,8 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
         'family_history_ids'    => $familyHistoryIds,
         'demographics_updated'  => $demographicsUpdated,
         'document_id'           => $documentId,
+        'encounter_id'          => $encounterId,
+        'encounter_uuid'        => $encounterUuid !== null
+            ? UuidRegistry::uuidToString($encounterUuid) : null,
     ];
 }

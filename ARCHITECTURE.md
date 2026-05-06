@@ -120,14 +120,14 @@ END
 
 Each tool calls OpenEMR's existing REST API, authenticating via OAuth2 bearer token. This approach respects OpenEMR's existing authorization layer rather than bypassing it with direct DB queries.
 
-| Tool                      | OpenEMR FHIR Endpoint                                              | Failure Behavior                                      |
-| ------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------- |
-| `get_patient_summary`     | `GET /fhir/Patient/:id`                                            | Return "record not found"                             |
-| `get_medications`         | `GET /fhir/MedicationRequest?patient=:id`                          | Return empty list with flag                           |
-| `get_labs`                | `GET /fhir/Observation?patient=:id&category=laboratory`            | Return most recent N with dates                       |
-| `get_allergies`           | `GET /fhir/AllergyIntolerance?patient=:id`                         | Never fail silently — critical (AUDIT.md §4.2)        |
-| `get_encounters`          | `GET /fhir/Encounter?patient=:id`                                  | Return most recent 5                                  |
-| `check_drug_interactions` | OpenFDA API (external)                                             | Cache by drug pair; degrade gracefully if unavailable |
+| Tool                      | OpenEMR FHIR Endpoint                                   | Failure Behavior                                      |
+| ------------------------- | ------------------------------------------------------- | ----------------------------------------------------- |
+| `get_patient_summary`     | `GET /fhir/Patient/:id`                                 | Return "record not found"                             |
+| `get_medications`         | `GET /fhir/MedicationRequest?patient=:id`               | Return empty list with flag                           |
+| `get_labs`                | `GET /fhir/Observation?patient=:id&category=laboratory` | Return most recent N with dates                       |
+| `get_allergies`           | `GET /fhir/AllergyIntolerance?patient=:id`              | Never fail silently — critical (AUDIT.md §4.2)        |
+| `get_encounters`          | `GET /fhir/Encounter?patient=:id`                       | Return most recent 5                                  |
+| `check_drug_interactions` | OpenFDA API (external)                                  | Cache by drug pair; degrade gracefully if unavailable |
 
 **Note on identifier types:** All tools now use the FHIR R4 surface, which uses a single resource identifier across resources. The original architecture mixed standard REST and FHIR — the standard `/api/patient/:puuid/...` for most resources and `/api/patient/:pid/medication` for medications, with `/fhir/...Observation` for labs. AUDIT.md §1.4, §3.2, and §4.6 flagged this dual-identifier problem as a Medium-severity finding. Migrating all tools to FHIR resolves those three findings — the agent backend no longer needs a translation layer, and OpenEMR's `system/*` scopes (which the `client_credentials` grant can issue) attach cleanly to FHIR endpoints. See `CHANGES.md` §4 for the migration narrative.
 
@@ -137,7 +137,7 @@ All tools return structured JSON with a `source_record_id` field for attribution
 
 ### Latency strategy (UC-1)
 
-The MVP grader noted: *"60 sequential calls won't meet the 5-second target without parallelization."* The agent addresses this on two layers:
+The MVP grader noted: _"60 sequential calls won't meet the 5-second target without parallelization."_ The agent addresses this on two layers:
 
 1. **Within a turn — parallel tool fan-out.** `agent/app/agent/graph.py` uses `asyncio.gather` to dispatch every tool the model selected in a given LLM step concurrently. A turn that pulls patient summary + meds + allergies + labs + encounters fires five FHIR requests in parallel, not five-deep sequentially. Wall-clock for that turn is `max(tool_duration)` plus the LLM round-trip, not `sum(tool_durations)`.
 
@@ -184,7 +184,6 @@ demographics.php
                     ▼
              FHIR API calls with Bearer token
 ```
-
 
 ```
 Agent Backend
@@ -258,20 +257,20 @@ This means the agent is subject to the same access controls as any other OpenEMR
 
 ### Purpose-built audit log table
 
-MVP-feedback s1 was: *"the architecture commits to a purpose-built audit log table that doesn't exist in the schema yet — define and commit it."* That table is now `copilot_audit_log`, schema in `sql/copilot_audit_log.sql`. It is **separate** from OpenEMR's existing `api_log` because the latter has the AUDIT.md §1.2 Critical finding (full request/response bodies stored verbatim → PHI in DB backups).
+MVP-feedback s1 was: _"the architecture commits to a purpose-built audit log table that doesn't exist in the schema yet — define and commit it."_ That table is now `copilot_audit_log`, schema in `sql/copilot_audit_log.sql`. It is **separate** from OpenEMR's existing `api_log` because the latter has the AUDIT.md §1.2 Critical finding (full request/response bodies stored verbatim → PHI in DB backups).
 
-| Column | Source | Notes |
-|---|---|---|
-| `user_id` | Embed token claim (verified) | Authoritative — not from request body |
-| `patient_uuid` | Embed token claim (verified) | Authoritative — not from request body |
-| `session_id` | Agent (UUIDv4) | Per-conversation grouping |
-| `prompt_hash`, `reply_hash` | SHA-256 hex | **Hashes only — no plaintext PHI in this row** |
-| `prompt_length`, `reply_length` | Length in chars | Lets cost analysis quantify size without seeing content |
-| `tool_call_count`, `tool_call_names` | Agent | Per-turn tool surface |
-| `verification_passed`, `verification_rewritten` | Verifier output | Compliance signal — was the reply altered before delivery |
-| `trace_url` | Langfuse | Escape hatch for full reconstruction during a compliance investigation. Revoking Langfuse keys revokes the read path; rotating DB rows is independent. |
-| `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` | Agent | Per-turn cost accounting |
-| `total_duration_ms` | Agent | Latency record |
+| Column                                                                                 | Source                       | Notes                                                                                                                                                  |
+| -------------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `user_id`                                                                              | Embed token claim (verified) | Authoritative — not from request body                                                                                                                  |
+| `patient_uuid`                                                                         | Embed token claim (verified) | Authoritative — not from request body                                                                                                                  |
+| `session_id`                                                                           | Agent (UUIDv4)               | Per-conversation grouping                                                                                                                              |
+| `prompt_hash`, `reply_hash`                                                            | SHA-256 hex                  | **Hashes only — no plaintext PHI in this row**                                                                                                         |
+| `prompt_length`, `reply_length`                                                        | Length in chars              | Lets cost analysis quantify size without seeing content                                                                                                |
+| `tool_call_count`, `tool_call_names`                                                   | Agent                        | Per-turn tool surface                                                                                                                                  |
+| `verification_passed`, `verification_rewritten`                                        | Verifier output              | Compliance signal — was the reply altered before delivery                                                                                              |
+| `trace_url`                                                                            | Langfuse                     | Escape hatch for full reconstruction during a compliance investigation. Revoking Langfuse keys revokes the read path; rotating DB rows is independent. |
+| `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` | Agent                        | Per-turn cost accounting                                                                                                                               |
+| `total_duration_ms`                                                                    | Agent                        | Latency record                                                                                                                                         |
 
 **Trust path of an audit insert:**
 
@@ -289,7 +288,7 @@ agent /chat handler  ──build_audit_payload──▶  schedule (fire-and-forg
                                               INSERT copilot_audit_log
 ```
 
-The agent never names the user or patient in the audit body — those columns come from the *verified* embed token claims, the same way `/chat` derives `patient_pid`. A forged audit row from outside the trust boundary is rejected at HMAC verification.
+The agent never names the user or patient in the audit body — those columns come from the _verified_ embed token claims, the same way `/chat` derives `patient_pid`. A forged audit row from outside the trust boundary is rejected at HMAC verification.
 
 **Retention:** the (user_id, created_at) and (patient_uuid, created_at) indexes both support efficient retention queries. A 7-year HIPAA-default retention window is the conservative starting point; ARCHITECTURE.md ties the actual policy to the deployment's BAA.
 
