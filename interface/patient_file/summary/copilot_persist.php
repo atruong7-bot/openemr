@@ -167,13 +167,26 @@ $patientUuid = $claims['pid'];
 
 // `pid` claim is the FHIR Patient UUID (see copilot_token.php line 113-115).
 // Most OpenEMR services need the integer pid, so resolve it here once.
+//
+// IMPORTANT: don't use MySQL UUID_TO_BIN(?, true) — the swap-flag byte
+// order does NOT match ramsey/uuid's canonical bytes which is what
+// `patient_data.uuid` actually stores. UuidRegistry::uuidToBytes() is the
+// canonical conversion (matches the round-trip W1 copilot_token.php
+// performs in the other direction via UuidRegistry::uuidToString).
+try {
+    $uuidBytes = UuidRegistry::uuidToBytes($patientUuid);
+} catch (\Throwable $e) {
+    http_response_code(401);
+    echo json_encode(['error' => 'token_uuid_malformed']);
+    exit;
+}
 $pidRow = sqlQueryNoLog(
-    "SELECT pid FROM patient_data WHERE uuid = UUID_TO_BIN(?, true) LIMIT 1",
-    [$patientUuid]
+    "SELECT pid FROM patient_data WHERE uuid = ? LIMIT 1",
+    [$uuidBytes]
 );
 if (empty($pidRow['pid'])) {
     http_response_code(404);
-    echo json_encode(['error' => 'patient_not_found']);
+    echo json_encode(['error' => 'patient_not_found', 'uuid' => $patientUuid]);
     exit;
 }
 $patientPid = (int) $pidRow['pid'];
