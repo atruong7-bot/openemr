@@ -498,6 +498,12 @@ async def answer(
     # Open a Langfuse trace for this W2 turn so finalizer + workers can
     # attach generation spans. Without this every Anthropic call inside
     # the graph runs untraced and the operator dashboard is empty.
+    #
+    # The trace is registered in a process-global session_id -> trace
+    # registry rather than passed through LangGraph state, because the
+    # state-passing semantics don't reliably preserve Langfuse's
+    # StatefulTraceClient handles across node boundaries (the handle's
+    # underlying queue connection gets lost in the dict copy).
     trace = tracing.start_trace(
         name="w2_answer_turn",
         session_id=session_id,
@@ -509,6 +515,7 @@ async def answer(
             "endpoint": "/answer",
         },
     )
+    tracing.register_trace(session_id, trace)
 
     initial_state: dict[str, Any] = {
         "messages": [{"role": "user", "content": req.message}],
@@ -576,6 +583,7 @@ async def answer(
         tracing.flush()
     except Exception:  # noqa: BLE001
         pass
+    tracing.unregister_trace(session_id)
 
     return AnswerResponse(
         session_id=session_id,

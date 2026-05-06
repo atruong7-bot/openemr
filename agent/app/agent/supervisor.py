@@ -133,7 +133,7 @@ def supervisor_node(state: W2State) -> dict[str, Any]:
         **summary,
     )
     span = tracing._safe_span(
-        state.get("trace"),
+        tracing.get_trace_for_session(state.get("session_id")),
         name="supervisor.route",
         input=summary,
         metadata={"route_to": route, "reason": reason},

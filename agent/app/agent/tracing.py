@@ -240,3 +240,36 @@ def flush() -> None:
         client.flush()
     except Exception as exc:  # noqa: BLE001
         log.warning("langfuse_flush_failed", error=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# Per-session trace registry (W2)
+#
+# LangGraph's state-passing semantics don't reliably preserve a Langfuse
+# StatefulTraceClient handle across node boundaries — the handle is bound
+# to the SDK's internal queue and copies of it lose their connection. We
+# work around it by keeping a process-global mapping of session_id ->
+# trace. The /answer endpoint registers the trace at the start of a turn;
+# any node that needs to attach a span looks it up by session_id; /answer
+# flushes + unregisters at the end.
+# ---------------------------------------------------------------------------
+
+_TRACES_BY_SESSION: dict[str, Any] = {}
+
+
+def register_trace(session_id: str, trace: Any) -> None:
+    """Register a trace handle for lookup by session_id."""
+    if session_id and trace is not None:
+        _TRACES_BY_SESSION[session_id] = trace
+
+
+def get_trace_for_session(session_id: str | None):
+    """Return the trace handle registered for this session_id, or a NullTrace."""
+    if session_id and session_id in _TRACES_BY_SESSION:
+        return _TRACES_BY_SESSION[session_id]
+    return _NullTrace()
+
+
+def unregister_trace(session_id: str) -> None:
+    """Drop the registry entry. Idempotent."""
+    _TRACES_BY_SESSION.pop(session_id, None)

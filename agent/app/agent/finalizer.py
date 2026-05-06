@@ -79,11 +79,14 @@ async def finalizer_node(state: W2State) -> dict[str, Any]:
     client = AsyncAnthropic(api_key=settings.anthropic_api_key)
     started = time.monotonic()
     try:
-        # Generation span for the finalizer call. Read the trace handle
-        # off state — the /answer endpoint opens the trace before invoking
-        # the graph so every node can attach to the same parent.
+        # Generation span for the finalizer call. Look up the trace by
+        # session_id from the process-global registry — the LangGraph
+        # state-passing copies don't preserve Langfuse handles, but the
+        # registry does. The /answer endpoint registered the trace at the
+        # start of the turn.
+        trace_handle = tracing.get_trace_for_session(state.get("session_id"))
         gen = tracing.safe_generation(
-            state.get("trace"),
+            trace_handle,
             name="w2_finalizer",
             model=settings.anthropic_model,
             input={"composed_user_message": composed_user_message[:1500]},

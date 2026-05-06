@@ -51,7 +51,7 @@ async def intake_extractor_worker(state: W2State) -> dict[str, Any]:
     started = _time.monotonic()
 
     work_span = tracing._safe_span(
-        state.get("trace"),
+        tracing.get_trace_for_session(state.get("session_id")),
         name="intake_extractor.work",
         input={"pending_count": len(pending), "doc_types": [p.get("doc_type") for p in pending]},
     )
@@ -234,7 +234,7 @@ async def evidence_retriever_worker(state: W2State) -> dict[str, Any]:
     started = _time.monotonic()
 
     work_span = tracing._safe_span(
-        state.get("trace"),
+        tracing.get_trace_for_session(state.get("session_id")),
         name="evidence_retriever.work",
         input={"query_length": len(query)},
     )
