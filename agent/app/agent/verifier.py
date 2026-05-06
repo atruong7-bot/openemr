@@ -232,12 +232,19 @@ def verify(
     # ---- Rule W2-2: every cited tag must be supported by a tool result ----
     used_tags = _used_citation_tags(reply)
     supported = _w2_source_tags_in_results(tool_results)
-    # Map alias forms (allergies/allergi, labs/lab, meds/med) so the tag-check
-    # below isn't fooled by minor pluralization differences.
+    # Normalise pluralization / alias forms so the user-facing tag (`[allergies]`,
+    # `[meds]`, `[labs]`) survives `_used_citation_tags`'s rstrip("s") and matches
+    # the canonical token added by `_w2_source_tags_in_results`. The W2 prompt
+    # tells the model to write `[allergies]` (prompt_w2.py:50) — without this
+    # mapping that exact tag was rejected as "unsupported" against an
+    # AllergyIntolerance result that DID arrive this turn.
     canonical = {
         "med": "med",
         "lab": "lab",
         "allergi": "allergi",
+        "allergie": "allergi",
+        "allergy": "allergi",
+        "allergic": "allergi",
         "encounter": "encounter",
         "patient": "patient",
         "fda": "fda",
@@ -264,8 +271,9 @@ def verify(
             findings=findings,
             sources=sources,
             revised_reply=(
-                "I cannot cite a source I did not retrieve. Please re-run with "
-                "a fresh query so I can ground my answer in this turn's data."
+                "I couldn't verify a source for part of that answer. "
+                "Please re-ask the question — I'll pull the chart again "
+                "and cite the data."
             ),
         )
 
