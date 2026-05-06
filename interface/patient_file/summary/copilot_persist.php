@@ -81,6 +81,14 @@
 
 declare(strict_types=1);
 
+// Bypass globals.php's session-authentication check. This script runs
+// server-to-server (the agent service POSTs here) so there is no OpenEMR
+// browser session available. Authentication is performed below via the
+// HMAC-signed embed token (X-Copilot-Token), which IS the security
+// boundary. Without $ignoreAuth, globals.php throws MissingSiteIdException
+// -> HTTP 400 before our code ever runs.
+$ignoreAuth = true;
+
 require_once(__DIR__ . "/../../globals.php");
 
 use OpenEMR\Common\Uuid\UuidRegistry;

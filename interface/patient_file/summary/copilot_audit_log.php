@@ -51,6 +51,10 @@
 
 declare(strict_types=1);
 
+// Bypass globals.php's session-authentication check. Server-to-server
+// endpoint; HMAC token below is the actual security boundary.
+$ignoreAuth = true;
+
 require_once(__DIR__ . "/../../globals.php");
 
 header('Content-Type: application/json');
