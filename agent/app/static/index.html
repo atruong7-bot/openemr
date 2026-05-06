@@ -732,16 +732,19 @@
 
           let resp, data;
           if (useW2) {
+            // Forward the already-extracted facts so the supervisor can
+            // route to the finalizer (rather than re-extracting). The
+            // attachments[] array carried `extracted` payloads from the
+            // /upload_and_extract response; we hand them back to the
+            // server as `extracted_facts` for re-hydration onto state.
+            const extractedFacts = attachments
+              .map((a) => a.extracted)
+              .filter((e) => e && typeof e === 'object');
             const body = {
               message: text,
               session_id: sessionId,
-              // Re-attaching extracted documents tells the supervisor that
-              // workers have already produced facts for these docs, but
-              // tonight's wiring re-runs extraction inside the worker if
-              // any pending_documents are passed. To avoid re-extraction,
-              // we forward them as a separate "already_extracted" hint via
-              // pending_documents=[] and stash extracted facts client-side.
               attachments: [],
+              extracted_facts: extractedFacts,
             };
             const w2Resp = await fetch('/answer', {
               method: 'POST',

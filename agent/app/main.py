@@ -396,6 +396,7 @@ async def upload_and_extract(
         file_path=fhir_uuid,
         doc_type=doc_type,
         embed_token=x_copilot_token,
+        document_id=document_id,
     )
     return ExtractResponse(
         ok=bool(result.get("ok")),
@@ -412,14 +413,24 @@ async def upload_and_extract(
 class AnswerRequest(BaseModel):
     """One W2 supervisor turn.
 
-    Optional `attachments` is a list of {fhir_uuid, doc_type} pairs that the
-    supervisor will dispatch to the intake_extractor worker before
-    answering. Same shape the /extract endpoint uses, just batched.
+    Two ways to put document context on state:
+
+      - `attachments`: list of `{fhir_uuid, doc_type}` pairs. The supervisor
+        routes these to the `intake_extractor` worker which fetches +
+        extracts + persists fresh. Use this when the document was just
+        uploaded but not yet extracted in this session.
+
+      - `extracted_facts`: list of already-extracted `ExtractedDocument`
+        envelopes (the same shape the `/upload_and_extract` endpoint
+        returns). Use this on a follow-up turn so the model can answer
+        from the prior extraction without re-paying for VLM tokens. The
+        server still validates each envelope through the Pydantic model.
     """
 
     message: str = Field(..., min_length=1, max_length=8000)
     session_id: str | None = None
-    attachments: list[dict[str, str]] = Field(default_factory=list)
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
+    extracted_facts: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class AnswerResponse(BaseModel):
@@ -463,11 +474,24 @@ async def answer(
                 }
             )
 
+    # Re-hydrate previously-extracted facts (sent by the client from a
+    # prior /upload_and_extract turn). Validate each envelope so a
+    # malformed payload doesn't poison the supervisor.
+    from app.extraction.schemas import ExtractedDocument
+    seed_facts: list[ExtractedDocument] = []
+    for raw in req.extracted_facts or []:
+        try:
+            seed_facts.append(ExtractedDocument.model_validate(raw))
+        except Exception as exc:  # noqa: BLE001
+            get_logger("answer").warning(
+                "answer_seed_fact_invalid", error=str(exc)
+            )
+
     initial_state: dict[str, Any] = {
         "messages": [{"role": "user", "content": req.message}],
         "patient_pid": principal.patient_pid,
         "pending_documents": pending,
-        "extracted_facts": [],
+        "extracted_facts": seed_facts,
         "evidence": [],
         "routing_history": [],
         "session_id": session_id,

@@ -39,6 +39,7 @@ async def attach_and_extract(
     doc_type: str,
     *,
     embed_token: str | None = None,
+    document_id: int | None = None,
 ) -> dict[str, Any]:
     """Extract structured facts from a document already uploaded to OpenEMR.
 
@@ -94,14 +95,14 @@ async def attach_and_extract(
         envelope = await extract_lab_pdf(
             doc_bytes,
             mime_type=mime_type,
-            document_id=None,  # populated by the receiver on the round-trip
+            document_id=document_id,  # threaded through so persist links rows to docs.id
             fhir_uuid=file_path,
         )
     else:
         envelope = await extract_intake_form(
             doc_bytes,
             mime_type=mime_type,
-            document_id=None,
+            document_id=document_id,
             fhir_uuid=file_path,
         )
 
