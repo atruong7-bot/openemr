@@ -35,62 +35,141 @@ $agentEnabled = $agentBaseUrl !== '' && (getenv('AGENT_SHARED_SECRET') !== false
 
 $tokenUrl = (string) ($GLOBALS['webroot'] ?? '') . '/interface/patient_file/summary/copilot_token.php';
 ?>
-<div class="row">
-    <div class="col-12 p-1">
-        <div class="card flex-fill mx-1" id="copilot_card">
-            <div class="card-header py-2 d-flex align-items-center justify-content-between">
-                <span class="font-weight-bold">
-                    <?php echo htmlspecialchars(xl('Clinical Co-Pilot'), ENT_QUOTES); ?>
-                </span>
-                <button type="button"
-                        class="btn btn-sm btn-link p-0"
-                        onclick="document.getElementById('copilot_body').classList.toggle('d-none');"
-                        aria-label="<?php echo htmlspecialchars(xl('Toggle Co-Pilot panel'), ENT_QUOTES); ?>">
-                    <?php echo htmlspecialchars(xl('Toggle'), ENT_QUOTES); ?>
-                </button>
+<style>
+    /*
+     * Docked floating panel — bottom-right of the chart viewport.
+     * Per Final-submission grader feedback: keeps the chart in primary
+     * focus instead of shoving the panel into the demographics flow.
+     * The panel collapses to a chip when minimized so it never blocks
+     * a click on the chart underneath.
+     */
+    #copilot_dock {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        width: 400px;
+        max-width: calc(100vw - 32px);
+        height: 580px;
+        max-height: calc(100vh - 96px);
+        z-index: 1040;
+        background: #ffffff;
+        border: 1px solid #d1d5da;
+        border-radius: 10px;
+        box-shadow: 0 6px 24px rgba(20, 26, 38, 0.18);
+        display: flex;
+        flex-direction: column;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+        overflow: hidden;
+    }
+    #copilot_dock.copilot-minimized {
+        height: 40px;
+        width: 200px;
+    }
+    #copilot_dock.copilot-minimized #copilot_body { display: none; }
+    #copilot_header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 12px;
+        background: #1a4d7a;
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        user-select: none;
+        flex-shrink: 0;
+    }
+    #copilot_header .copilot-controls { display: flex; gap: 4px; }
+    #copilot_header button {
+        background: transparent;
+        border: 0;
+        color: #ffffff;
+        font-size: 16px;
+        line-height: 1;
+        padding: 2px 8px;
+        cursor: pointer;
+        opacity: 0.8;
+    }
+    #copilot_header button:hover { opacity: 1; }
+    #copilot_body {
+        flex: 1;
+        background: #ffffff;
+        overflow: hidden;
+        display: flex;
+    }
+    #copilot_frame {
+        width: 100%;
+        height: 100%;
+        border: 0;
+        background: #ffffff;
+    }
+    #copilot_disabled_msg {
+        padding: 12px;
+        font-size: 12px;
+        color: #57606a;
+    }
+    @media (max-width: 600px) {
+        #copilot_dock {
+            width: calc(100vw - 24px);
+            right: 12px;
+            bottom: 12px;
+        }
+    }
+</style>
+<div id="copilot_dock"
+     role="complementary"
+     aria-label="<?php echo htmlspecialchars(xl('Clinical Co-Pilot'), ENT_QUOTES); ?>">
+    <div id="copilot_header" onclick="
+        var d = document.getElementById('copilot_dock');
+        if (event.target.tagName !== 'BUTTON') { d.classList.toggle('copilot-minimized'); }
+    ">
+        <span><?php echo htmlspecialchars(xl('Clinical Co-Pilot'), ENT_QUOTES); ?></span>
+        <span class="copilot-controls">
+            <button type="button"
+                    onclick="document.getElementById('copilot_dock').classList.toggle('copilot-minimized'); event.stopPropagation();"
+                    aria-label="<?php echo htmlspecialchars(xl('Minimize Co-Pilot'), ENT_QUOTES); ?>"
+                    title="<?php echo htmlspecialchars(xl('Minimize'), ENT_QUOTES); ?>">&#x2014;</button>
+        </span>
+    </div>
+    <div id="copilot_body">
+        <?php if (!$agentEnabled) { ?>
+            <div id="copilot_disabled_msg">
+                <?php echo htmlspecialchars(
+                    xl('Co-Pilot is not configured for this server. Set AGENT_BASE_URL and AGENT_SHARED_SECRET.'),
+                    ENT_QUOTES
+                ); ?>
             </div>
-            <div class="card-body p-2" id="copilot_body">
-                <?php if (!$agentEnabled) { ?>
-                    <div class="text-muted small">
-                        <?php echo htmlspecialchars(
-                            xl('Co-Pilot is not configured for this server. Set AGENT_BASE_URL and AGENT_SHARED_SECRET.'),
-                            ENT_QUOTES
-                        ); ?>
-                    </div>
-                <?php } else { ?>
-                    <iframe id="copilot_frame"
-                            title="<?php echo htmlspecialchars(xl('Clinical Co-Pilot'), ENT_QUOTES); ?>"
-                            style="width:100%; height:520px; border:0; background:#fff;"
-                            sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-                            src="about:blank"></iframe>
-                    <script nonce="<?php echo htmlspecialchars((string) ($GLOBALS['webserver_csp_nonce'] ?? ''), ENT_QUOTES); ?>">
-                    (function () {
-                        var tokenUrl = <?php echo json_encode($tokenUrl, JSON_UNESCAPED_SLASHES); ?>;
-                        var frame = document.getElementById('copilot_frame');
-                        if (!frame) { return; }
-                        fetch(tokenUrl, { credentials: 'same-origin' })
-                            .then(function (r) {
-                                if (!r.ok) { throw new Error('token_http_' + r.status); }
-                                return r.json();
-                            })
-                            .then(function (data) {
-                                if (!data || !data.token || !data.agent_url) {
-                                    throw new Error('token_payload_invalid');
-                                }
-                                // Token rides in the URL fragment so it never reaches
-                                // server logs and is not sent in cross-origin Referer.
-                                frame.src = data.agent_url + '/?embed=1#token=' + encodeURIComponent(data.token);
-                            })
-                            .catch(function (err) {
-                                frame.outerHTML = '<div class="text-muted small">' +
-                                    <?php echo json_encode(xl('Co-Pilot is unavailable right now.'), JSON_UNESCAPED_SLASHES); ?> +
-                                    '</div>';
-                                if (window.console) { console.warn('copilot_token_error', err); }
-                            });
-                    })();
-                    </script>
-                <?php } ?>
-            </div>
-        </div>
+        <?php } else { ?>
+            <iframe id="copilot_frame"
+                    title="<?php echo htmlspecialchars(xl('Clinical Co-Pilot'), ENT_QUOTES); ?>"
+                    sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                    src="about:blank"></iframe>
+            <script nonce="<?php echo htmlspecialchars((string) ($GLOBALS['webserver_csp_nonce'] ?? ''), ENT_QUOTES); ?>">
+            (function () {
+                var tokenUrl = <?php echo json_encode($tokenUrl, JSON_UNESCAPED_SLASHES); ?>;
+                var frame = document.getElementById('copilot_frame');
+                if (!frame) { return; }
+                fetch(tokenUrl, { credentials: 'same-origin' })
+                    .then(function (r) {
+                        if (!r.ok) { throw new Error('token_http_' + r.status); }
+                        return r.json();
+                    })
+                    .then(function (data) {
+                        if (!data || !data.token || !data.agent_url) {
+                            throw new Error('token_payload_invalid');
+                        }
+                        // Token rides in the URL fragment so it never reaches
+                        // server logs and is not sent in cross-origin Referer.
+                        frame.src = data.agent_url + '/?embed=1#token=' + encodeURIComponent(data.token);
+                    })
+                    .catch(function (err) {
+                        frame.outerHTML = '<div id="copilot_disabled_msg">' +
+                            <?php echo json_encode(xl('Co-Pilot is unavailable right now.'), JSON_UNESCAPED_SLASHES); ?> +
+                            '</div>';
+                        if (window.console) { console.warn('copilot_token_error', err); }
+                    });
+            })();
+            </script>
+        <?php } ?>
     </div>
 </div>
