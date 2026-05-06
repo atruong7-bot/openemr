@@ -67,7 +67,7 @@ This is the running status snapshot at end-of-Tuesday-MVP-night. It captures wha
 
 ### Soft-deliverables (nice to have, won't fail submission)
 
-6. **Demo video.** PRD calls for 3-5 minutes. Tonight's recording was a Tuesday MVP cut; Thursday version should include the 50-case eval results, deliberate-regression CI failing, observability dashboard.
+6. **Demo video.** PRD calls for 3-5 minutes. Tonight's recording was a Tuesday MVP cut; Thursday version should include the 50-case eval results, deliberate-regression CI failing, observability dashboard. Tonight's recording deliberately omitted the Langfuse trace-click beat because the deep link wasn't reliable at record time — the registry fix landed after; verify it works post-rebuild before re-shooting. **Cheap alternative:** record a separate 30-second supplementary clip showing only `trace-click → Langfuse trace view → spans + cost line` and link it from the README rather than re-shooting the full main demo.
 
 7. **Cost & latency report.** PRD calls for actual dev spend, projected production cost at scale, p50/p95 latency, bottleneck analysis. The cost telemetry plumbing is in place (`app/agent/cost.py` + finalizer span output); just needs to be queried over a sample run and written up.
 
