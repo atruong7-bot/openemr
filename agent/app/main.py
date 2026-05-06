@@ -545,6 +545,6 @@ async def answer(
         evidence_count=len(final_state.get("evidence") or []),
         extracted_facts=[_maybe_dump(e) for e in (final_state.get("extracted_facts") or [])],
         evidence=[_maybe_dump(e) for e in (final_state.get("evidence") or [])],
-        verification={},  # finalizer already ran the verifier; surface in trace, not body
+        verification=final_state.get("verification") or {},
         trace_url=None,
     )

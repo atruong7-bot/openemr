@@ -664,7 +664,12 @@
             });
           }
 
-          if (opts.verification) {
+          if (opts.verification && Object.keys(opts.verification).length > 0
+              && opts.verification.passed !== undefined) {
+            // Skip rendering the verification pill when the response carries
+            // an empty {} verification — that means we don't actually have
+            // a result to display (e.g. early return paths). Only render
+            // when `.passed` is explicitly set.
             const v = opts.verification;
             const vp = document.createElement('span');
             vp.className = 'pill ' + (v.passed ? 'ok' : 'warn');

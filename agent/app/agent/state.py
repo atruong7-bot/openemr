@@ -81,3 +81,7 @@ class W2State(TypedDict, total=False):
     # endpoint). Verifier may rewrite via `revised_reply`.
     reply: str | None
     revised_reply: str | None
+
+    # Verification result from the W1 verifier (extended with W2 rules).
+    # Populated by the finalizer after the model composes the reply.
+    verification: dict[str, Any] | None

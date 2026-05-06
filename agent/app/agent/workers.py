@@ -322,6 +322,9 @@ async def qa_worker(state: W2State) -> dict[str, Any]:
     # ran; W2 does not double-verify a qa-only turn.
     return {
         "reply": result.reply,
+        "verification": (
+            result.verification.to_dict() if result.verification else None
+        ),
         "routing_history": [
             {
                 "from_node": "qa",

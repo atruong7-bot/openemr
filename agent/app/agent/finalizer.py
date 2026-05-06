@@ -149,6 +149,7 @@ async def finalizer_node(state: W2State) -> dict[str, Any]:
     return {
         "reply": revised,
         "revised_reply": verification.revised_reply,
+        "verification": verification.to_dict(),
     }
 
 
