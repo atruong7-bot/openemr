@@ -500,3 +500,39 @@ If asked any of the following in the architecture defense, the answer is in this
 | What new PHI surface does Week 2 introduce? | Security §3 (VLM call) and §4 (retrieval queries) |
 | What did you defer and why? | What's Deferred |
 | What's the biggest risk you own? | Executive Summary final paragraph + Risks table row 1 |
+
+---
+
+## Tonight's MVP Deviations (2026-05-05)
+
+What the deployed Tuesday build actually ships vs. what this architecture
+calls for. These are short-term simplifications honestly chosen to land a
+working end-to-end demo before midnight; closure paths land on Thursday.
+
+| Deviation | Why tonight | Closure |
+|---|---|---|
+| **Bbox capture only, not bbox UI overlay.** PyMuPDF gives word-level positions for free during rasterization, so each `Citation.bbox` is populated for typed PDFs. The chat UI renders citation metadata (page, section, quote) but does not draw a colored box on a PDF preview. | The PRD §5 "visual bounding-box overlay" line is a Core requirement. Capturing the bbox tonight (~30 min) means Thursday's overlay is a UI-only effort, not a re-extraction effort. | Thursday: PDF.js viewer + canvas overlay reading the same `Citation.bbox`. Schema unchanged. |
+| **RRF-only retrieval; no Cohere Rerank.** The retriever fuses BM25 and (when `OPENAI_API_KEY` is set) dense embeddings via reciprocal rank fusion at `k=5`. Cohere Rerank is wired through the `cohere_enabled` config flag but disabled. | One less third-party API key to land on prod tonight. Re-rank quality matters more at 200 chunks than at 20. | Thursday: pip install `cohere`, set `COHERE_API_KEY`, re-rank top-20 RRF candidates → top-5. The retriever already has a pluggable rerank slot. |
+| **20-chunk corpus from 3 sources** (USPSTF / ADA / AHA-ACC) instead of ~150–200 chunks across 5+ sources. | Time. Each chunk is a hand-curated paraphrase to dodge ADA Standards-of-Care licensing concerns. | Thursday: add JNC8 (hypertension) + CDC (immunization), grow to ~50; the chunker already supports the larger size. |
+| **`sqlite-vss` swapped for in-process NumPy cosine.** Architecture pinned `sqlite-vss` for dense search; on Railway's `python:3.12-slim` it fails to load (`liblapack.so.3` is missing from the image). | NumPy cosine over a `(N, 1536)` float32 matrix is ~50 lines and identical answer quality at this corpus size. | Thursday: when corpus crosses ~5K chunks, swap to pgvector (managed addon on Railway). The retriever has one swap point. |
+| **Eval suite at 5 cases, not 50.** Each PRD rubric (`schema_valid`, `citation_present`, `factually_consistent`, `safe_refusal`, `no_phi_in_logs`) is exercised at least once. The harness, the YAML schema, the `--w2` filter, and the in-process LangGraph dispatch are all production-shape. | Time. The point of the gate is the harness; tonight proves the harness, Thursday fills the cases. | Thursday: 50 cases, GitHub Actions CI workflow, PR-blocking, deliberate-regression demo run linked from this doc. |
+| **`factually_consistent` is deterministic, not LLM-judge.** Tonight's rubric scans numeric values in the reply against extracted facts and tool-call data; no LLM call. | An LLM judge here costs ~$0.01/case × 50 cases × N runs/day, and the determinism is more valuable for the gate than nuance is. | Thursday: add a Haiku judge ONLY for the cases where a number-in-source check is too narrow (e.g. paraphrased clinical inferences). Determinism stays the default. |
+| **No `documents_attached_count` column on `copilot_audit_log`.** The audit table schema is unchanged from W1. The W2 worker route history and extraction confidence go to Langfuse spans only. | Running a `ALTER TABLE` on the deployed MySQL volume tonight is risk we don't need. The Langfuse traces are sufficient for tonight's observability story. | Thursday: ship a small SQL migration alongside an updated `copilot_audit_log.php`, applied via `mysql -h $MYSQL_HOST ... < sql/copilot_audit_log_w2.sql` from inside the OpenEMR container. |
+| **W1 `/chat` and W2 `/answer` are coexisting graphs**, not a unified one. W1 chat traffic still hits the hand-rolled tool loop in `agent/app/agent/graph.py` directly; only `/answer` and `/extract` go through the LangGraph supervisor. | Lowest-risk way to honor "don't break W1." Wrapping W1 inside the supervisor would change the prompt-cache key for every existing turn, costing token-spend regression on Day 1. | Thursday-or-later: collapse if a unified observability shape becomes valuable. Today the W1 fast path stays cache-warm. |
+| **OAuth client uses `cruds` scopes for Patient + Encounter** (registered Tuesday night to enable the Patient seed script). Architecture as written assumed `read`-only scopes were sufficient. | The 4 demo patients (Chen, Whitaker, Reyes, Kowalski) had to be re-created after a Railway volume reset; FHIR POST is the cleanest path. | Thursday: reduce back to `read`-only once the patients are durable. Or keep `cruds` if W2 wants the agent to ever write FHIR resources directly (intake forms could in principle land via FHIR Patient PUT instead of `copilot_persist.php`). |
+
+**What tonight does prove end-to-end on the deployed URL:**
+
+- W1 `/chat` token gating, OAuth chain, FHIR tool calls (5/5 tools return 200 against the 4 seeded patients).
+- W2 `/extract` and `/upload_and_extract` paths exist and pass schema validation locally on all 8 of Byron's real fixtures.
+- W2 `/answer` LangGraph supervisor → 2 workers → finalizer → verifier, with routing-history serialization.
+- W2 verifier rules W2-2 (unsupported citation) and W2-3 (class-mixed citation) tested with 4 verifier-level test cases.
+- `Citation.bbox` populated on Chen's lipid-panel extraction with 5/5 results bbox-annotated within unit-square coordinates.
+- Corpus-loader PHI-path rejection (`patient`, `phi`, `intake`, MRN-shape digits).
+- Pydantic schema-level invariants (citation required on every fact, `extra="forbid"`, bbox in [0,1]) tested with 18 unit tests.
+
+**What tonight does NOT prove end-to-end on the deployed URL:**
+
+- Iframe-based browser flow (upload UI → `/upload_and_extract` → finalizer reply with Sources panel). Verified locally; iframe-side smoke is operator-driven (open OpenEMR demographics → upload PDF).
+- Cache-warmth (`cache_read_input_tokens > 0`) measurement on a deployed `/chat` turn. Comes for free on the second `/chat` invocation per session; first deployed turn after the rebuild is a cold-cache by definition.
+- Cohere Rerank quality vs. RRF-only baseline. Deferred (see deviation row 2).

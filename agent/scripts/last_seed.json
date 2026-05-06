@@ -1,0 +1,26 @@
+{
+  "chen": {
+    "fhir_uuid": "a1b613b7-0ece-464d-a9b3-d195ae9440d4",
+    "name": "Margaret Chen",
+    "dob": "1967-08-14",
+    "gender": "female"
+  },
+  "whitaker": {
+    "fhir_uuid": "a1b613b7-d11f-489f-b69e-52d81a4be5b4",
+    "name": "James Whitaker",
+    "dob": "1955-02-09",
+    "gender": "male"
+  },
+  "reyes": {
+    "fhir_uuid": "a1b613b8-9824-4bab-9cdc-8de147f743a2",
+    "name": "Sofia Reyes",
+    "dob": "1983-12-19",
+    "gender": "female"
+  },
+  "kowalski": {
+    "fhir_uuid": "a1b613b9-5d08-4626-98cc-1be3769dfdf9",
+    "name": "David Kowalski",
+    "dob": "1948-06-30",
+    "gender": "male"
+  }
+}

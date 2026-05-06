@@ -226,6 +226,91 @@ first request after a fresh DB import may need a retry).
 
 ---
 
+## Week 2 additions
+
+### New env vars on the agent service
+
+| Var | Required for | Set with |
+|---|---|---|
+| `OPENAI_API_KEY` | Dense embeddings in the RAG retriever (graceful degradation when absent — BM25 still works) | `railway variables --service agent --set OPENAI_API_KEY=sk-...` |
+| `COHERE_API_KEY` | Cohere Rerank — Thursday work; tonight unused | (skip) |
+| `RAG_CORPUS_PATH` | Override the corpus location | Defaults to `corpus`; the agent Dockerfile copies it to `/app/corpus/` |
+| `OPENEMR_PERSIST_ENDPOINT` | Override the persist receiver URL | Defaults to `${OPENEMR_BASE_URL}/interface/patient_file/summary/copilot_persist.php` |
+
+### W2 requires broader OAuth scopes
+
+The W1 client registered with `system/Patient.read` is sufficient for W1
+chat. W2 adds two needs:
+
+1. The `seed_demo_patients.py` script POSTs new FHIR Patient resources →
+   `system/Patient.cruds` required.
+2. Future intake-form persistence may PUT FHIR Patient (currently goes
+   through `copilot_persist.php` instead) → `system/Patient.cruds` is the
+   cleanest path.
+
+To re-register with the broader scope set:
+
+```bash
+cd agent
+.venv/bin/python scripts/register_oauth_client.py \
+    --jwks keys/jwks.json \
+    --scopes "api:fhir system/Patient.read system/Patient.cruds system/Encounter.read system/Encounter.cruds system/Observation.read system/AllergyIntolerance.read system/MedicationRequest.read"
+```
+
+Then in OpenEMR Admin → System → API Clients, find the new client and flip
+**Enabled = Yes** AND **Is Trusted = Yes** (both required for `system/*`).
+
+Then update `OPENEMR_OAUTH_CLIENT_ID` on the agent service to the new
+`client_id`, and redeploy.
+
+### Site Address Override is REQUIRED on Railway
+
+OpenEMR's URL builder reads `Host` and proto from the request, but Railway's
+edge proxy strips/rewrites them. Without override OpenEMR builds OAuth2
+endpoints as `http://...` while clients (including this agent) sign JWTs
+with `aud: https://...`. The token endpoint then 400s with
+`invalid_client` even though the keypair matches.
+
+**Fix:** Admin → Config → Connectors → "Site Address Override (if needed
+for OAuth2, FHIR, CCDA, or Payment Processing)" → set to:
+
+```
+https://openemr-production-6c45.up.railway.app
+```
+
+(no trailing slash, no `/site=default`). Save. The OIDC well-known
+endpoint should immediately switch to `https://...` URLs.
+
+### Demo patient seed (run once after install / volume reset)
+
+```bash
+cd agent
+set -a && source .env && set +a
+.venv/bin/python scripts/seed_demo_patients.py
+```
+
+Creates Chen / Whitaker / Reyes / Kowalski as FHIR Patient resources and
+writes the resulting UUIDs to `agent/scripts/last_seed.json`. Idempotency:
+the script does NOT check for duplicates — re-running creates a second copy
+of each patient. To re-seed cleanly, delete the previous patients via the
+OpenEMR UI first.
+
+### W2 endpoints
+
+Once deployed, the agent service exposes:
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `POST /chat` | `X-Copilot-Token` | W1 chat (unchanged) |
+| `POST /extract` | `X-Copilot-Token` | W2: extract from a document already in OpenEMR (by `fhir_uuid`) |
+| `POST /upload_and_extract` | `X-Copilot-Token`, multipart | W2: upload + extract + persist in one call |
+| `POST /answer` | `X-Copilot-Token` | W2: full supervisor + 2 workers + finalizer + verifier |
+
+All four return JSON with the citation contract:
+`{source_type, source_id, page_or_section, field_or_chunk_id, quote_or_value, bbox?}`.
+
+---
+
 ## Production hardening (out of scope for Early Submission)
 
 These are documented in `AUDIT.md` and `ARCHITECTURE.md → Demo-Stage

@@ -24,6 +24,60 @@ LangGraph for orchestration, Claude Sonnet 4.5 for instruction-following,
 Langfuse for observability, embedded iframe panel + HMAC-signed embed token
 for the trust boundary).
 
+---
+
+## Week 2 — Multimodal Evidence Agent
+
+Week 2 layers two new capabilities on top of Week 1 without touching the W1
+trust boundary or `/chat` flow:
+
+| Surface           | Week 1 baseline                                  | Week 2 addition                                                                     |
+| ----------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| Inputs            | Structured FHIR data only                        | + Lab PDF and intake form (vision via Claude Sonnet 4.5)                            |
+| Endpoints         | `POST /chat` (token-gated, unchanged)            | + `POST /upload_and_extract`, `POST /extract`, `POST /answer` (all token-gated)     |
+| Agent shape       | Single LLM tool loop                             | + Supervisor + 2 workers (intake-extractor, evidence-retriever) via LangGraph       |
+| Retrieval         | None (direct FHIR tool calls)                    | + Hybrid BM25 + (optional) dense + RRF fusion over a small public-guideline corpus  |
+| Citations         | OpenEMR resource IDs                             | + `[lab_pdf]`, `[intake]`, `[guideline]` tags with bbox capture for typed PDFs      |
+| Verifier          | 5 W1 rules (forbidden / empty-allergy / interaction / dropped-notes / missing-cite) | + W2 rules: unsupported-citation block, class-mixed (lab value with only [guideline] cite) block |
+| OpenEMR receivers | `copilot_token.php`, `copilot_audit_log.php`     | + `copilot_persist.php` — multi-action HMAC-authed dispatcher (doc_upload / lab_results / intake_form) |
+| Eval              | 10 cases, pass/fail                              | + 5 starter W2 cases with the 5 PRD-mandated boolean rubrics (50-case set lands Thursday) |
+
+**Coexisting graphs.** The W1 `/chat` endpoint still calls `run_agent()`
+unchanged, so its prompt-cache key and behavior are preserved. W2 traffic
+flows through `/upload_and_extract` (multipart upload → OpenEMR
+`copilot_persist.php` → VLM extract → persist derived facts) and `/answer`
+(LangGraph supervisor + workers + finalizer + verifier). See
+[`W2_ARCHITECTURE.md`](./W2_ARCHITECTURE.md) for the full design.
+
+**Demo data.** Four synthetic patients (Chen, Whitaker, Reyes, Kowalski) and
+their lab/intake fixtures live under
+[`agent/eval/fixtures/example-documents/`](./agent/eval/fixtures/example-documents/).
+The fixtures are demo-only — no PHI. The synthetic clinical narratives
+(lipid panel, CBC, A1c, CMP) are designed to exercise the citation contract
+end-to-end.
+
+**New env vars (agent service):**
+
+| Var                       | Required | Default                                                                            | Notes                                                                                    |
+| ------------------------- | -------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `OPENAI_API_KEY`          | No       | unset                                                                              | When present, the RAG retriever adds dense embeddings (`text-embedding-3-small`). When absent, BM25-only retrieval still works. |
+| `COHERE_API_KEY`          | No       | unset                                                                              | Reserved for Thursday's Cohere Rerank stage. Tonight's retrieval is RRF-only by design.  |
+| `RAG_CORPUS_PATH`         | No       | `corpus`                                                                           | Path (relative to working dir) to the guideline corpus. The Docker image bakes it at `/app/corpus/`. |
+| `OPENEMR_PERSIST_ENDPOINT`| No       | `${OPENEMR_BASE_URL}/interface/patient_file/summary/copilot_persist.php`           | Override only for testing.                                                               |
+
+The agent's broader OAuth scopes (Patient + Encounter `cruds`) need to be
+present in the registered client; see `DEPLOY.md` for re-registration.
+
+**Architecture & deviations:** see [`W2_ARCHITECTURE.md`](./W2_ARCHITECTURE.md).
+Tonight's MVP deviations (RRF-only retrieval, 20-chunk corpus, deterministic
+W2 rubrics, deferred bbox UI overlay) are documented in the appendix.
+
+**W2 schemas:** Pydantic v2 with `extra="forbid"` and `min_length=1` on every
+`Citation` field. See `agent/app/extraction/schemas.py` and 18 validation
+tests in `agent/tests/test_schemas.py`.
+
+---
+
 **Setup:** see [`DEPLOY.md`](./DEPLOY.md) for the full operator runbook —
 register the agent's OAuth client, enable FHIR + system-scope Globals on
 OpenEMR, set Railway env vars on both services, apply the audit-log SQL
