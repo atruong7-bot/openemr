@@ -79,9 +79,11 @@ async def finalizer_node(state: W2State) -> dict[str, Any]:
     client = AsyncAnthropic(api_key=settings.anthropic_api_key)
     started = time.monotonic()
     try:
-        # Generation span for the finalizer call.
+        # Generation span for the finalizer call. Read the trace handle
+        # off state — the /answer endpoint opens the trace before invoking
+        # the graph so every node can attach to the same parent.
         gen = tracing.safe_generation(
-            None,  # the trace handle would be threaded in if we owned the trace here
+            state.get("trace"),
             name="w2_finalizer",
             model=settings.anthropic_model,
             input={"composed_user_message": composed_user_message[:1500]},
@@ -112,16 +114,35 @@ async def finalizer_node(state: W2State) -> dict[str, Any]:
         if not text:
             text = "(no response generated)"
 
+        # Capture all 4 token flavors + cost estimate per the W2_PRD §7
+        # observability requirement. Cache stats matter most: prompt-cache
+        # reads on the W2_FINALIZER_SYSTEM_PROMPT are how we keep cost
+        # bounded across follow-up turns in the same session.
+        from app.agent.cost import estimate_cost_usd
+        usage = response.usage
+        input_tokens = getattr(usage, "input_tokens", 0) or 0
+        output_tokens = getattr(usage, "output_tokens", 0) or 0
+        cache_read_tokens = getattr(usage, "cache_read_input_tokens", 0) or 0
+        cache_creation_tokens = getattr(usage, "cache_creation_input_tokens", 0) or 0
+        cost_usd = estimate_cost_usd(
+            model=settings.anthropic_model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_tokens=cache_read_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+        )
         try:
             gen.end(
-                output={"text": text[:1500]},
+                output={
+                    "text": text[:1500],
+                    "cache_read_tokens": cache_read_tokens,
+                    "cache_creation_tokens": cache_creation_tokens,
+                    "cost_usd": cost_usd,
+                },
                 usage={
-                    "input": getattr(response.usage, "input_tokens", 0) or 0,
-                    "output": getattr(response.usage, "output_tokens", 0) or 0,
-                    "total": (
-                        (getattr(response.usage, "input_tokens", 0) or 0)
-                        + (getattr(response.usage, "output_tokens", 0) or 0)
-                    ),
+                    "input": input_tokens,
+                    "output": output_tokens,
+                    "total": input_tokens + output_tokens,
                     "unit": "TOKENS",
                 },
             )
@@ -137,6 +158,11 @@ async def finalizer_node(state: W2State) -> dict[str, Any]:
         duration_ms=duration_ms,
         extracted=len(extracted),
         evidence=len(evidence),
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_creation_tokens=cache_creation_tokens,
+        cost_usd=cost_usd,
     )
 
     # W2 verification: synthesize tool_results so existing verifier rules

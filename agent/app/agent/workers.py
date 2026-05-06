@@ -41,9 +41,20 @@ async def intake_extractor_worker(state: W2State) -> dict[str, Any]:
     so the supervisor graph can be constructed without pymupdf installed
     (relevant for unit tests of routing logic).
     """
+    from app.agent import tracing
+
     pending = state.get("pending_documents") or []
     if not pending:
         return {}
+
+    import time as _time
+    started = _time.monotonic()
+
+    work_span = tracing._safe_span(
+        state.get("trace"),
+        name="intake_extractor.work",
+        input={"pending_count": len(pending), "doc_types": [p.get("doc_type") for p in pending]},
+    )
 
     # Late import: pymupdf is a heavyweight dep we only pull in when the
     # extractor actually runs. Lets supervisor unit tests avoid it.
@@ -158,6 +169,24 @@ async def intake_extractor_worker(state: W2State) -> dict[str, Any]:
         attempted=len(pending),
         succeeded=successes,
     )
+    duration_ms = int((_time.monotonic() - started) * 1000)
+    confidences = [
+        env.confidence for env in extracted if env.ok and env.confidence is not None
+    ]
+    fields_total = sum(env.fields_extracted_count for env in extracted if env.ok)
+    try:
+        work_span.end(output={
+            "attempted": len(pending),
+            "succeeded": successes,
+            "duration_ms": duration_ms,
+            "confidence_levels": confidences,
+            "fields_extracted_total": fields_total,
+            "requires_review_count": sum(
+                1 for env in extracted if env.ok and env.requires_review
+            ),
+        })
+    except Exception:  # noqa: BLE001
+        pass
     return {
         "extracted_facts": extracted,
         "pending_documents": [],  # consumed
@@ -194,14 +223,32 @@ async def evidence_retriever_worker(state: W2State) -> dict[str, Any]:
     """
     # Late-import so the rag dependencies (pymupdf, rank-bm25, openai) are
     # only loaded when retrieval runs.
+    from app.agent import tracing
     from app.rag.retriever import search_guidelines
 
     user_text = _last_user_text(state)
     extracted_summary = _summarize_extracted_for_query(state.get("extracted_facts") or [])
     query = _rewrite_query_for_retrieval(user_text, extracted_summary)
 
+    import time as _time
+    started = _time.monotonic()
+
+    work_span = tracing._safe_span(
+        state.get("trace"),
+        name="evidence_retriever.work",
+        input={"query_length": len(query)},
+    )
+
     if not query.strip():
         log.info("evidence_retriever_empty_query", session_id=state.get("session_id"))
+        try:
+            work_span.end(output={
+                "hits": 0,
+                "skip_reason": "empty_query",
+                "duration_ms": int((_time.monotonic() - started) * 1000),
+            })
+        except Exception:  # noqa: BLE001
+            pass
         return {
             "evidence": [],
             "routing_history": _worker_handoff_records("evidence_retriever", 0, 0),
@@ -227,6 +274,15 @@ async def evidence_retriever_worker(state: W2State) -> dict[str, Any]:
         session_id=state.get("session_id"),
         hits=len(evidence),
     )
+    try:
+        work_span.end(output={
+            "hits": len(evidence),
+            "chunk_ids": [ev.chunk_id for ev in evidence],
+            "duration_ms": int((_time.monotonic() - started) * 1000),
+            "guidelines_referenced": sorted(set(ev.guideline for ev in evidence)),
+        })
+    except Exception:  # noqa: BLE001
+        pass
     return {
         "evidence": evidence,
         "routing_history": _worker_handoff_records(

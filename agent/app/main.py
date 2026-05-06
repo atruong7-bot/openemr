@@ -495,6 +495,21 @@ async def answer(
                 "answer_seed_fact_invalid", error=str(exc)
             )
 
+    # Open a Langfuse trace for this W2 turn so finalizer + workers can
+    # attach generation spans. Without this every Anthropic call inside
+    # the graph runs untraced and the operator dashboard is empty.
+    trace = tracing.start_trace(
+        name="w2_answer_turn",
+        session_id=session_id,
+        eval_case_id=None,
+        metadata={
+            "patient_pid": principal.patient_pid,
+            "attachments": len(pending),
+            "seed_extracted_facts": len(seed_facts),
+            "endpoint": "/answer",
+        },
+    )
+
     initial_state: dict[str, Any] = {
         "messages": [{"role": "user", "content": req.message}],
         "patient_pid": principal.patient_pid,
@@ -507,6 +522,7 @@ async def answer(
         "embed_token": x_copilot_token,
         "reply": None,
         "revised_reply": None,
+        "trace": trace,
     }
 
     log.info(
@@ -537,6 +553,30 @@ async def answer(
             return obj.model_dump(mode="json")
         return obj
 
+    # Close out the trace with the final reply summary so operators can
+    # see end-to-end input/output in Langfuse without exporting raw PHI.
+    try:
+        trace.update(
+            output={
+                "reply_length": len((final_state.get("reply") or "")),
+                "extracted_facts_count": len(final_state.get("extracted_facts") or []),
+                "evidence_count": len(final_state.get("evidence") or []),
+                "verification_passed": (
+                    (final_state.get("verification") or {}).get("passed")
+                ),
+                "route_path": "→".join(
+                    rd.get("to_node", "?")
+                    for rd in (final_state.get("routing_history") or [])
+                ),
+            }
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        tracing.flush()
+    except Exception:  # noqa: BLE001
+        pass
+
     return AnswerResponse(
         session_id=session_id,
         reply=final_state.get("reply") or "(no response)",
@@ -546,5 +586,5 @@ async def answer(
         extracted_facts=[_maybe_dump(e) for e in (final_state.get("extracted_facts") or [])],
         evidence=[_maybe_dump(e) for e in (final_state.get("evidence") or [])],
         verification=final_state.get("verification") or {},
-        trace_url=None,
+        trace_url=tracing.trace_url(trace),
     )

@@ -85,3 +85,11 @@ class W2State(TypedDict, total=False):
     # Verification result from the W1 verifier (extended with W2 rules).
     # Populated by the finalizer after the model composes the reply.
     verification: dict[str, Any] | None
+
+    # Langfuse trace handle for this turn. Opened by the /answer endpoint
+    # before invoking the graph and consumed by every node that issues an
+    # Anthropic call (finalizer, qa_worker via run_agent, etc.) so each
+    # sub-call attaches a generation/span to the same parent trace. When
+    # Langfuse is unconfigured this is a `_NullTrace` and every span call
+    # is a no-op.
+    trace: Any

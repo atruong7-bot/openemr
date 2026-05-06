@@ -110,21 +110,38 @@ def supervisor_node(state: W2State) -> dict[str, Any]:
     The actual dispatch is handled by LangGraph's conditional edges (see
     `graph.py s build_w2_graph`). This node only writes the decision into
     `routing_history` so the trace + verifier can inspect it.
+
+    The supervisor's decision is logged as a Langfuse span on the parent
+    turn trace (when configured) so dashboards show the route path
+    alongside extraction + evidence-retrieval timing.
     """
+    from app.agent import tracing
+
     route, reason = decide_route(state)
+    summary = _state_summary(state)
     decision: RoutingDecision = {
         "from_node": "supervisor",
         "to_node": route,
         "reason": reason,
-        "state_summary": _state_summary(state),
+        "state_summary": summary,
     }
     log.info(
         "supervisor_route",
         session_id=state.get("session_id"),
         route=route,
         reason=reason,
-        **decision["state_summary"],
+        **summary,
     )
+    span = tracing._safe_span(
+        state.get("trace"),
+        name="supervisor.route",
+        input=summary,
+        metadata={"route_to": route, "reason": reason},
+    )
+    try:
+        span.end(output={"route_to": route})
+    except Exception:  # noqa: BLE001
+        pass
     return {"routing_history": [decision]}
 
 
