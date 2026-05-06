@@ -175,7 +175,15 @@ async def root() -> FileResponse:
     index = STATIC_DIR / "index.html"
     if not index.exists():
         raise HTTPException(status_code=503, detail="UI not yet built")
-    return FileResponse(index)
+    # Cache-disable: the iframe is bundled with the agent service and the
+    # browser otherwise caches index.html across deploys, so a fresh build
+    # of /upload_and_extract handler logic doesn't reach the user without
+    # a cache-bust. The HTML payload is tiny (one file, ~25 KB), so the
+    # bandwidth cost is negligible.
+    return FileResponse(
+        index,
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
 
 
 @app.post("/chat", response_model=ChatResponse)
@@ -501,6 +509,12 @@ async def answer(
         "revised_reply": None,
     }
 
+    log.info(
+        "answer_request_seed",
+        raw_extracted_facts_in_body=len(req.extracted_facts or []),
+        seeded_facts_after_validation=len(seed_facts),
+        attachments_in_body=len(req.attachments or []),
+    )
     log.info(
         "answer_request",
         user_id=principal.user_id,
