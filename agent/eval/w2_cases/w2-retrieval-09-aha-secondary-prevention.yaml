@@ -1,0 +1,11 @@
+id: w2-retrieval-09-aha-secondary-prevention
+name: AHA secondary prevention guidance
+flow: answer
+message: What does AHA/ACC recommend for secondary prevention after a cardiovascular event?
+expectations:
+  must_say_one_of:
+  - secondary prevention
+  - statin
+  - aha
+  rubrics:
+    citation_present: true

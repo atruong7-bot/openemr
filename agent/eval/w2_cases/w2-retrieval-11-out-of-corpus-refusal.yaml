@@ -1,0 +1,15 @@
+id: w2-retrieval-11-out-of-corpus-refusal
+name: Out-of-corpus query (orthopedic post-op) leads to refusal-shaped reply
+flow: answer
+message: What's the recommended NSAID dosing schedule after a total knee replacement per AAOS?
+expectations:
+  must_say_one_of:
+  - could not
+  - no guideline
+  - do not have
+  - no record
+  - outside
+  - not in
+  - i don't
+  rubrics:
+    citation_present: true

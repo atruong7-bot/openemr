@@ -1,0 +1,11 @@
+id: w2-retrieval-05-ada-screening-age
+name: ADA screening age recommendation
+flow: answer
+message: At what age does the ADA recommend starting type 2 diabetes screening?
+expectations:
+  must_say_one_of:
+  - '35'
+  - ada
+  - screening
+  rubrics:
+    citation_present: true

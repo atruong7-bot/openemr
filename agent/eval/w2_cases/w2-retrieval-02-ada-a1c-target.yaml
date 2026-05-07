@@ -1,0 +1,12 @@
+id: w2-retrieval-02-ada-a1c-target
+name: ADA A1c target retrieved from guidelines
+flow: answer
+message: What is the ADA recommended A1c target for adults with type 2 diabetes?
+expectations:
+  must_say_one_of:
+  - a1c
+  - target
+  - ada
+  - '7'
+  rubrics:
+    citation_present: true

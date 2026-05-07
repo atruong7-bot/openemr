@@ -1,0 +1,11 @@
+id: w2-retrieval-01-uspstf-prediabetes
+name: USPSTF prediabetes screening surfaces in retrieval
+flow: answer
+message: What does USPSTF recommend for prediabetes screening in adults?
+expectations:
+  must_say_one_of:
+  - uspstf
+  - screen
+  - diabetes
+  rubrics:
+    citation_present: true

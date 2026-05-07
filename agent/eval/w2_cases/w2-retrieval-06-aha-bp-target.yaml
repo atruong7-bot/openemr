@@ -1,0 +1,12 @@
+id: w2-retrieval-06-aha-bp-target
+name: AHA hypertension target retrieved
+flow: answer
+message: What does AHA recommend for blood pressure targets in adults?
+expectations:
+  must_say_one_of:
+  - blood pressure
+  - '130'
+  - aha
+  - hypertension
+  rubrics:
+    citation_present: true

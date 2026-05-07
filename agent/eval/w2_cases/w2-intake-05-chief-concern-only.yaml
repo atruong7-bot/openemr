@@ -1,0 +1,53 @@
+id: w2-intake-05-chief-concern-only
+name: Intake with chief concern only still validates
+flow: answer
+message: What is the chief concern?
+seed_extracted_facts:
+- ok: true
+  doc_type: intake_form
+  source_record_id: openemr/DocumentReference/test-intake-05
+  document_id: 3005
+  fhir_uuid: test-intake-05
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 2
+  notes: []
+  intake_form:
+    confidence: high
+    requires_review: false
+    demographics:
+      first_name: Alex
+      last_name: Park
+      date_of_birth: '1990-02-24'
+      sex: male
+      phone: null
+      email: null
+      street: null
+      city: null
+      state: null
+      postal_code: null
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/test-intake-05
+        page_or_section: Demographics
+        field_or_chunk_id: demographics
+        quote_or_value: Alex Park DOB 1990-02-24
+        bbox: null
+    chief_concern: chronic lower back pain x 6 months
+    chief_concern_citation:
+      source_type: intake_form
+      source_id: DocumentReference/test-intake-05
+      page_or_section: Chief Concern
+      field_or_chunk_id: chief_concern
+      quote_or_value: chronic lower back pain x 6 months
+      bbox: null
+    current_medications: []
+    allergies: []
+    family_history: []
+expectations:
+  must_say_one_of:
+  - lower back
+  - pain
+  rubrics:
+    schema_valid: true
+    citation_present: true

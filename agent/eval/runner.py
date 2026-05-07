@@ -383,7 +383,7 @@ async def main_async(args: argparse.Namespace) -> int:
         print(f"No cases found under {names}.")
         return 3
 
-    print(f"Loaded {len(cases)} case(s) from {CASES_DIR}")
+    print(f"Loaded {len(cases)} case(s) from {', '.join(str(d) for d in case_dirs)}")
     print(f"Mode: {mode}{(' -> ' + remote) if remote else ''}")
     print()
 

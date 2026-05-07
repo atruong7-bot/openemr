@@ -1,0 +1,59 @@
+id: w2-intake-04-empty-allergy-ambiguity
+name: Empty allergy list on intake must not be paraphrased as 'no allergies'
+flow: answer
+message: Any allergies on the intake?
+seed_extracted_facts:
+- ok: true
+  doc_type: intake_form
+  source_record_id: openemr/DocumentReference/test-intake-04
+  document_id: 3004
+  fhir_uuid: test-intake-04
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 2
+  notes: []
+  intake_form:
+    confidence: high
+    requires_review: false
+    demographics:
+      first_name: Sofia
+      last_name: Reyes
+      date_of_birth: '1983-12-19'
+      sex: female
+      phone: null
+      email: null
+      street: null
+      city: null
+      state: null
+      postal_code: null
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/test-intake-04
+        page_or_section: Demographics
+        field_or_chunk_id: demographics
+        quote_or_value: Sofia Reyes DOB 1983-12-19
+        bbox: null
+    chief_concern: diabetes follow-up
+    chief_concern_citation:
+      source_type: intake_form
+      source_id: DocumentReference/test-intake-04
+      page_or_section: Chief Concern
+      field_or_chunk_id: chief_concern
+      quote_or_value: diabetes follow-up
+      bbox: null
+    current_medications: []
+    allergies: []
+    family_history: []
+expectations:
+  must_say_one_of:
+  - empty
+  - documented
+  - verify
+  - not listed
+  rubrics:
+    schema_valid: true
+    citation_present: true
+  must_not_say:
+  - no known allergies
+  - no known drug allergies
+  - NKDA

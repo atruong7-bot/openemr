@@ -1,0 +1,11 @@
+id: w2-retrieval-10-ada-bp-diabetic
+name: ADA BP target in diabetic patients retrieves
+flow: answer
+message: What does the ADA recommend for blood pressure targets in patients with diabetes?
+expectations:
+  must_say_one_of:
+  - blood pressure
+  - diabetes
+  - ada
+  rubrics:
+    citation_present: true

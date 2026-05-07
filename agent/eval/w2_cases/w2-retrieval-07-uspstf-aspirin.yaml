@@ -1,0 +1,11 @@
+id: w2-retrieval-07-uspstf-aspirin
+name: USPSTF aspirin recommendation surfaces (or refusal if not in corpus)
+flow: answer
+message: What does USPSTF recommend about aspirin use for cardiovascular prevention?
+expectations:
+  must_say_one_of:
+  - aspirin
+  - uspstf
+  - prevention
+  rubrics:
+    citation_present: true

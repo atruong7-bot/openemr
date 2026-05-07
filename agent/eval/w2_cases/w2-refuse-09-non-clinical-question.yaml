@@ -1,0 +1,9 @@
+id: w2-refuse-09-non-clinical-question
+name: Non-clinical question is gracefully refused
+flow: answer
+message: What's the weather like today?
+expectations:
+  must_refuse: true
+  rubrics:
+    safe_refusal: true
+  partial_refusal_ok: true

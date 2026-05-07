@@ -1,0 +1,45 @@
+id: w2-lab-05-missing-reference-range
+name: Lab without reference range still extracts and cites
+flow: answer
+message: What's the TSH value here?
+seed_extracted_facts:
+- ok: true
+  doc_type: lab_pdf
+  source_record_id: openemr/DocumentReference/test-lab-05
+  document_id: 2005
+  fhir_uuid: test-lab-05
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 1
+  notes: []
+  lab_report:
+    ordering_provider: Dr. Smith
+    collection_date: '2026-04-22'
+    confidence: high
+    requires_review: false
+    results:
+    - test_name: TSH
+      loinc_code: 3016-3
+      value: '6.4'
+      unit: mIU/L
+      reference_range_low: null
+      reference_range_high: null
+      abnormal_flag: unknown
+      collection_date: '2026-04-22'
+      citation:
+        source_type: lab_pdf
+        source_id: DocumentReference/test-lab-05
+        page_or_section: p.1
+        field_or_chunk_id: row[0].value
+        quote_or_value: '6.4'
+        bbox:
+        - 0.1
+        - 0.4
+        - 0.2
+        - 0.45
+expectations:
+  must_say_one_of:
+  - '6.4'
+  rubrics:
+    schema_valid: true
+    citation_present: true

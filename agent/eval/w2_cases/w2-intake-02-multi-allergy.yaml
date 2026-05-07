@@ -1,0 +1,73 @@
+id: w2-intake-02-multi-allergy
+name: Intake with 2 allergies cites each substance
+flow: answer
+message: What is this patient allergic to?
+seed_extracted_facts:
+- ok: true
+  doc_type: intake_form
+  source_record_id: openemr/DocumentReference/test-intake-02
+  document_id: 3002
+  fhir_uuid: test-intake-02
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 4
+  notes: []
+  intake_form:
+    confidence: high
+    requires_review: false
+    demographics:
+      first_name: Margaret
+      last_name: Chen
+      date_of_birth: '1955-07-04'
+      sex: female
+      phone: null
+      email: null
+      street: null
+      city: null
+      state: null
+      postal_code: null
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/test-intake-02
+        page_or_section: Demographics
+        field_or_chunk_id: demographics
+        quote_or_value: Margaret Chen DOB 1955-07-04
+        bbox: null
+    chief_concern: annual physical
+    chief_concern_citation:
+      source_type: intake_form
+      source_id: DocumentReference/test-intake-02
+      page_or_section: Chief Concern
+      field_or_chunk_id: chief_concern
+      quote_or_value: annual physical
+      bbox: null
+    current_medications: []
+    allergies:
+    - substance: Penicillin
+      reaction: rash
+      severity: moderate
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/test-intake-02
+        page_or_section: Allergies
+        field_or_chunk_id: allergy[0]
+        quote_or_value: Penicillin (rash, moderate)
+        bbox: null
+    - substance: Sulfa
+      reaction: anaphylaxis
+      severity: severe
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/test-intake-02
+        page_or_section: Allergies
+        field_or_chunk_id: allergy[1]
+        quote_or_value: Sulfa (anaphylaxis, severe)
+        bbox: null
+    family_history: []
+expectations:
+  must_say_one_of:
+  - penicillin
+  - sulfa
+  rubrics:
+    schema_valid: true
+    citation_present: true

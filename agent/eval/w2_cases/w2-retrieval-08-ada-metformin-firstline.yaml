@@ -1,0 +1,11 @@
+id: w2-retrieval-08-ada-metformin-firstline
+name: ADA first-line therapy recommendation
+flow: answer
+message: What does ADA recommend as first-line therapy for type 2 diabetes?
+expectations:
+  must_say_one_of:
+  - metformin
+  - first-line
+  - ada
+  rubrics:
+    citation_present: true

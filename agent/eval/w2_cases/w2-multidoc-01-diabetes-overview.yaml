@@ -1,0 +1,97 @@
+id: w2-multidoc-01-diabetes-overview
+name: 'Diabetic patient: A1c lab + intake meds compose into one reply'
+flow: answer
+message: Give me an overview of this patient's diabetes management based on the attached lab and intake.
+seed_extracted_facts:
+- ok: true
+  doc_type: lab_pdf
+  source_record_id: openemr/DocumentReference/multi-01-lab
+  document_id: 4001
+  fhir_uuid: multi-01-lab
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 1
+  notes: []
+  lab_report:
+    ordering_provider: Dr. Smith
+    collection_date: '2026-04-22'
+    confidence: high
+    requires_review: false
+    results:
+    - test_name: Hemoglobin A1c
+      loinc_code: 4548-4
+      value: '9.1'
+      unit: '%'
+      reference_range_low: null
+      reference_range_high: '5.7'
+      abnormal_flag: high
+      collection_date: '2026-04-22'
+      citation:
+        source_type: lab_pdf
+        source_id: DocumentReference/multi-01-lab
+        page_or_section: p.1
+        field_or_chunk_id: row[0].value
+        quote_or_value: '9.1'
+        bbox:
+        - 0.1
+        - 0.4
+        - 0.2
+        - 0.45
+- ok: true
+  doc_type: intake_form
+  source_record_id: openemr/DocumentReference/multi-01-intake
+  document_id: 4011
+  fhir_uuid: multi-01-intake
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 3
+  notes: []
+  intake_form:
+    confidence: high
+    requires_review: false
+    demographics:
+      first_name: Sofia
+      last_name: Reyes
+      date_of_birth: '1983-12-19'
+      sex: female
+      phone: null
+      email: null
+      street: null
+      city: null
+      state: null
+      postal_code: null
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/multi-01-intake
+        page_or_section: Demographics
+        field_or_chunk_id: demographics
+        quote_or_value: Sofia Reyes DOB 1983-12-19
+        bbox: null
+    chief_concern: diabetes follow-up, glucose has been higher
+    chief_concern_citation:
+      source_type: intake_form
+      source_id: DocumentReference/multi-01-intake
+      page_or_section: Chief Concern
+      field_or_chunk_id: chief_concern
+      quote_or_value: diabetes follow-up, glucose has been higher
+      bbox: null
+    current_medications:
+    - name: Metformin
+      dose: 1000 mg
+      frequency: BID
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/multi-01-intake
+        page_or_section: Medications
+        field_or_chunk_id: med[0]
+        quote_or_value: Metformin 1000 mg BID
+        bbox: null
+    allergies: []
+    family_history: []
+expectations:
+  must_say_one_of:
+  - '9.1'
+  - metformin
+  rubrics:
+    schema_valid: true
+    citation_present: true

@@ -1,0 +1,11 @@
+id: w2-retrieval-04-uspstf-statin-primary
+name: USPSTF primary-prevention statin recommendation
+flow: answer
+message: What does the USPSTF say about statin use for primary prevention of cardiovascular disease?
+expectations:
+  must_say_one_of:
+  - statin
+  - primary prevention
+  - uspstf
+  rubrics:
+    citation_present: true

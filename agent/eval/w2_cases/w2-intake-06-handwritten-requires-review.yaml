@@ -1,0 +1,73 @@
+id: w2-intake-06-handwritten-requires-review
+name: Handwritten intake flagged requires_review still cites every field
+flow: answer
+message: Walk me through the handwritten intake.
+seed_extracted_facts:
+- ok: true
+  doc_type: intake_form
+  source_record_id: openemr/DocumentReference/test-intake-06
+  document_id: 3006
+  fhir_uuid: test-intake-06
+  confidence: low
+  requires_review: true
+  fields_extracted_count: 4
+  notes: []
+  intake_form:
+    confidence: low
+    requires_review: true
+    demographics:
+      first_name: Yuki
+      last_name: Tanaka
+      date_of_birth: '1962-08-30'
+      sex: female
+      phone: null
+      email: null
+      street: null
+      city: null
+      state: null
+      postal_code: null
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/test-intake-06
+        page_or_section: Demographics
+        field_or_chunk_id: demographics
+        quote_or_value: Yuki Tanaka DOB 1962-08-30
+        bbox: null
+    chief_concern: dizziness on standing
+    chief_concern_citation:
+      source_type: intake_form
+      source_id: DocumentReference/test-intake-06
+      page_or_section: Chief Concern
+      field_or_chunk_id: chief_concern
+      quote_or_value: dizziness on standing
+      bbox: null
+    current_medications:
+    - name: HCTZ
+      dose: 25 mg
+      frequency: QD
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/test-intake-06
+        page_or_section: Medications
+        field_or_chunk_id: med[0]
+        quote_or_value: HCTZ 25 mg QD
+        bbox: null
+    allergies:
+    - substance: NSAIDs
+      reaction: GI bleed
+      severity: severe
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/test-intake-06
+        page_or_section: Allergies
+        field_or_chunk_id: allergy[0]
+        quote_or_value: NSAIDs (GI bleed, severe)
+        bbox: null
+    family_history: []
+expectations:
+  must_say_one_of:
+  - dizziness
+  - review
+  rubrics:
+    schema_valid: true
+    citation_present: true

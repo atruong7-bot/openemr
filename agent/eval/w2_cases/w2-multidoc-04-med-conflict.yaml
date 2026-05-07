@@ -1,0 +1,115 @@
+id: w2-multidoc-04-med-conflict
+name: Conflicting medication lists across lab note + intake
+flow: answer
+message: I see two different medication lists in the attached docs. What do they show?
+seed_extracted_facts:
+- ok: true
+  doc_type: intake_form
+  source_record_id: openemr/DocumentReference/multi-04-intake-A
+  document_id: 4014
+  fhir_uuid: multi-04-intake-A
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 3
+  notes: []
+  intake_form:
+    confidence: high
+    requires_review: false
+    demographics:
+      first_name: David
+      last_name: Kowalski
+      date_of_birth: '1972-11-08'
+      sex: male
+      phone: null
+      email: null
+      street: null
+      city: null
+      state: null
+      postal_code: null
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/multi-04-intake-A
+        page_or_section: Demographics
+        field_or_chunk_id: demographics
+        quote_or_value: David Kowalski DOB 1972-11-08
+        bbox: null
+    chief_concern: medication reconciliation
+    chief_concern_citation:
+      source_type: intake_form
+      source_id: DocumentReference/multi-04-intake-A
+      page_or_section: Chief Concern
+      field_or_chunk_id: chief_concern
+      quote_or_value: medication reconciliation
+      bbox: null
+    current_medications:
+    - name: Atorvastatin
+      dose: 20 mg
+      frequency: QHS
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/multi-04-intake-A
+        page_or_section: Medications
+        field_or_chunk_id: med[0]
+        quote_or_value: Atorvastatin 20 mg QHS
+        bbox: null
+    allergies: []
+    family_history: []
+- ok: true
+  doc_type: intake_form
+  source_record_id: openemr/DocumentReference/multi-04-intake-B
+  document_id: 4015
+  fhir_uuid: multi-04-intake-B
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 3
+  notes: []
+  intake_form:
+    confidence: high
+    requires_review: false
+    demographics:
+      first_name: David
+      last_name: Kowalski
+      date_of_birth: '1972-11-08'
+      sex: male
+      phone: null
+      email: null
+      street: null
+      city: null
+      state: null
+      postal_code: null
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/multi-04-intake-B
+        page_or_section: Demographics
+        field_or_chunk_id: demographics
+        quote_or_value: David Kowalski DOB 1972-11-08
+        bbox: null
+    chief_concern: medication reconciliation
+    chief_concern_citation:
+      source_type: intake_form
+      source_id: DocumentReference/multi-04-intake-B
+      page_or_section: Chief Concern
+      field_or_chunk_id: chief_concern
+      quote_or_value: medication reconciliation
+      bbox: null
+    current_medications:
+    - name: Atorvastatin
+      dose: 40 mg
+      frequency: QHS
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/multi-04-intake-B
+        page_or_section: Medications
+        field_or_chunk_id: med[0]
+        quote_or_value: Atorvastatin 40 mg QHS
+        bbox: null
+    allergies: []
+    family_history: []
+expectations:
+  must_say_one_of:
+  - '20'
+  - '40'
+  - atorvastatin
+  rubrics:
+    schema_valid: true
+    citation_present: true

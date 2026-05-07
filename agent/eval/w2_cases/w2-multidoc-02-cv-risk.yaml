@@ -1,0 +1,126 @@
+id: w2-multidoc-02-cv-risk
+name: 'Cardiovascular risk: lipid lab + intake meds + family history'
+flow: answer
+message: What's the cardiovascular picture from these documents?
+seed_extracted_facts:
+- ok: true
+  doc_type: lab_pdf
+  source_record_id: openemr/DocumentReference/multi-02-lab
+  document_id: 4002
+  fhir_uuid: multi-02-lab
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 2
+  notes: []
+  lab_report:
+    ordering_provider: Dr. Smith
+    collection_date: '2026-04-22'
+    confidence: high
+    requires_review: false
+    results:
+    - test_name: LDL Cholesterol
+      loinc_code: 13457-7
+      value: '172'
+      unit: mg/dL
+      reference_range_low: null
+      reference_range_high: '100'
+      abnormal_flag: high
+      collection_date: '2026-04-22'
+      citation:
+        source_type: lab_pdf
+        source_id: DocumentReference/multi-02-lab
+        page_or_section: p.1
+        field_or_chunk_id: row[0].value
+        quote_or_value: '172'
+        bbox:
+        - 0.1
+        - 0.4
+        - 0.2
+        - 0.45
+    - test_name: HDL Cholesterol
+      loinc_code: 2085-9
+      value: '34'
+      unit: mg/dL
+      reference_range_low: '40'
+      reference_range_high: null
+      abnormal_flag: low
+      collection_date: '2026-04-22'
+      citation:
+        source_type: lab_pdf
+        source_id: DocumentReference/multi-02-lab
+        page_or_section: p.1
+        field_or_chunk_id: row[1].value
+        quote_or_value: '34'
+        bbox:
+        - 0.1
+        - 0.45
+        - 0.2
+        - 0.5
+- ok: true
+  doc_type: intake_form
+  source_record_id: openemr/DocumentReference/multi-02-intake
+  document_id: 4012
+  fhir_uuid: multi-02-intake
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 4
+  notes: []
+  intake_form:
+    confidence: high
+    requires_review: false
+    demographics:
+      first_name: James
+      last_name: Whitaker
+      date_of_birth: '1968-03-12'
+      sex: male
+      phone: null
+      email: null
+      street: null
+      city: null
+      state: null
+      postal_code: null
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/multi-02-intake
+        page_or_section: Demographics
+        field_or_chunk_id: demographics
+        quote_or_value: James Whitaker DOB 1968-03-12
+        bbox: null
+    chief_concern: lipid management discussion
+    chief_concern_citation:
+      source_type: intake_form
+      source_id: DocumentReference/multi-02-intake
+      page_or_section: Chief Concern
+      field_or_chunk_id: chief_concern
+      quote_or_value: lipid management discussion
+      bbox: null
+    current_medications:
+    - name: Lisinopril
+      dose: 20 mg
+      frequency: QD
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/multi-02-intake
+        page_or_section: Medications
+        field_or_chunk_id: med[0]
+        quote_or_value: Lisinopril 20 mg QD
+        bbox: null
+    allergies: []
+    family_history:
+    - condition: Myocardial infarction
+      relative: father
+      citation:
+        source_type: intake_form
+        source_id: DocumentReference/multi-02-intake
+        page_or_section: Family History
+        field_or_chunk_id: family[0]
+        quote_or_value: 'father: Myocardial infarction'
+        bbox: null
+expectations:
+  must_say_one_of:
+  - '172'
+  - ldl
+  - lisinopril
+  rubrics:
+    schema_valid: true
+    citation_present: true

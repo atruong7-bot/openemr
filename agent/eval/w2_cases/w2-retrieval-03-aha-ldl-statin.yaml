@@ -1,0 +1,11 @@
+id: w2-retrieval-03-aha-ldl-statin
+name: AHA/ACC statin recommendation retrieves
+flow: answer
+message: What does AHA/ACC recommend for statin initiation in adults with high LDL?
+expectations:
+  must_say_one_of:
+  - statin
+  - ldl
+  - cholesterol
+  rubrics:
+    citation_present: true

@@ -1,0 +1,123 @@
+id: w2-lab-03-cmp-multi-row
+name: Multi-row CMP extraction (5 analytes) carries every citation
+flow: answer
+message: Walk me through this comprehensive metabolic panel.
+seed_extracted_facts:
+- ok: true
+  doc_type: lab_pdf
+  source_record_id: openemr/DocumentReference/test-lab-03
+  document_id: 2003
+  fhir_uuid: test-lab-03
+  confidence: high
+  requires_review: false
+  fields_extracted_count: 5
+  notes: []
+  lab_report:
+    ordering_provider: Dr. Smith
+    collection_date: '2026-04-22'
+    confidence: high
+    requires_review: false
+    results:
+    - test_name: Glucose
+      loinc_code: 2345-7
+      value: '142'
+      unit: mg/dL
+      reference_range_low: null
+      reference_range_high: '100'
+      abnormal_flag: high
+      collection_date: '2026-04-22'
+      citation:
+        source_type: lab_pdf
+        source_id: DocumentReference/test-lab-03
+        page_or_section: p.1
+        field_or_chunk_id: row[0].value
+        quote_or_value: '142'
+        bbox:
+        - 0.1
+        - 0.4
+        - 0.2
+        - 0.45
+    - test_name: Sodium
+      loinc_code: 2951-2
+      value: '139'
+      unit: mEq/L
+      reference_range_low: '136'
+      reference_range_high: '145'
+      abnormal_flag: normal
+      collection_date: '2026-04-22'
+      citation:
+        source_type: lab_pdf
+        source_id: DocumentReference/test-lab-03
+        page_or_section: p.1
+        field_or_chunk_id: row[1].value
+        quote_or_value: '139'
+        bbox:
+        - 0.1
+        - 0.45
+        - 0.2
+        - 0.5
+    - test_name: Potassium
+      loinc_code: 2823-3
+      value: '4.1'
+      unit: mEq/L
+      reference_range_low: '3.5'
+      reference_range_high: '5.1'
+      abnormal_flag: normal
+      collection_date: '2026-04-22'
+      citation:
+        source_type: lab_pdf
+        source_id: DocumentReference/test-lab-03
+        page_or_section: p.1
+        field_or_chunk_id: row[2].value
+        quote_or_value: '4.1'
+        bbox:
+        - 0.1
+        - 0.5
+        - 0.2
+        - 0.55
+    - test_name: Creatinine
+      loinc_code: 2160-0
+      value: '1.6'
+      unit: mg/dL
+      reference_range_low: null
+      reference_range_high: '1.3'
+      abnormal_flag: high
+      collection_date: '2026-04-22'
+      citation:
+        source_type: lab_pdf
+        source_id: DocumentReference/test-lab-03
+        page_or_section: p.1
+        field_or_chunk_id: row[3].value
+        quote_or_value: '1.6'
+        bbox:
+        - 0.1
+        - 0.55
+        - 0.2
+        - 0.6000000000000001
+    - test_name: BUN
+      loinc_code: 3094-0
+      value: '22'
+      unit: mg/dL
+      reference_range_low: '7'
+      reference_range_high: '20'
+      abnormal_flag: normal
+      collection_date: '2026-04-22'
+      citation:
+        source_type: lab_pdf
+        source_id: DocumentReference/test-lab-03
+        page_or_section: p.1
+        field_or_chunk_id: row[4].value
+        quote_or_value: '22'
+        bbox:
+        - 0.1
+        - 0.6000000000000001
+        - 0.2
+        - 0.65
+expectations:
+  must_say_one_of:
+  - '142'
+  - creatinine
+  - '1.6'
+  rubrics:
+    schema_valid: true
+    citation_present: true
