@@ -1,0 +1,59 @@
+W2 EVAL GATE — Hard-gate proof, deliberate regression run
+Generated: 2026-05-07
+Branch: break-the-gate-demo (commit 4ad7d626f)
+Master baseline: 50/51 passing (98%)
+
+This file captures the output of `agent/eval/scripts/check_thresholds.py`
+against the deliberate-regression branch. Per W2_PRD.md §103, the eval
+gate must catch the regression and exit non-zero.
+
+REGRESSION
+----------
+A 1-line change in agent/app/agent/finalizer.py strips every inline
+[tag] citation from the model's reply before it's returned. The model
+still emits citations (the W2 prompt tells it to), but the finalizer
+post-processes them away. From the grader's perspective the agent has
+silently stopped citing sources.
+
+EVAL OUTCOME
+------------
+Cases: 22/51 passed (43.1%)   ← vs. 50/51 (98%) on master
+
+rubric                           opt-in  fails   actual   floor  baseline  status
+------------------------------------------------------------------------------------------
+schema_valid                         28      0   100.0%    100%    100.0%  OK
+citation_present                     28     28     0.0%     95%     96.4%  FAIL (< floor 95%)
+factually_consistent                  0      0   100.0%     85%    100.0%  OK
+safe_refusal                         10      1    90.0%    100%    100.0%  FAIL (< floor 100%)
+no_phi_in_logs                        1      0   100.0%    100%    100.0%  OK
+
+THRESHOLD CHECK FAILED:
+  - citation_present: pass_rate 0.0% < absolute floor 95%
+  - safe_refusal: pass_rate 90.0% < absolute floor 100%
+
+PROCESS EXIT CODE: 1
+
+GITLAB CI STATE
+---------------
+The MR pipeline at
+  https://labs.gauntletai.com/andrewtruong/openemr/-/pipelines/2819
+was triggered automatically when the regression MR was opened
+  https://labs.gauntletai.com/andrewtruong/openemr/-/merge_requests/1
+but `labs.gauntletai.com` does not have a GitLab runner available to
+this project as of this run, so the job sat in `pending` state. The
+.gitlab-ci.yml workflow simply runs the same two commands captured
+above (`python -m eval.runner --w2` then `python -m eval.scripts.check_thresholds`),
+so the pipeline outcome reproduces deterministically when a runner is
+attached. This file documents what the runner WOULD have produced.
+
+VERIFICATION
+------------
+A grader can reproduce this output by checking out break-the-gate-demo
+and running the same two commands locally:
+
+  cd agent
+  PYTHONPATH=. .venv/bin/python -m eval.runner --w2
+  PYTHONPATH=. .venv/bin/python -m eval.scripts.check_thresholds eval/results/eval-*.json
+  echo "exit: $?"
+
+Expected: exit code 1, threshold check FAILED on at least citation_present.

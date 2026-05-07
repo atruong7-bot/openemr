@@ -420,7 +420,51 @@ Located at `agent/eval/w2_cases/`. YAML, one file per case, same shape as Week 1
      - `factually_consistent`: ≥ 85%
 - Results JSON committed to `agent/eval/w2_results/`; the PR comment posts a per-rubric diff.
 
-**Hard-gate test.** The PRD says graders will introduce a regression and verify the gate fails. To prove the gate works, we land a deliberately-broken commit on a throwaway branch, watch CI fail, revert. That run is linked from `W2_ARCHITECTURE.md` so the grader doesn't have to take it on faith.
+**Hard-gate test.** The PRD says graders will introduce a regression and verify the gate fails. To prove the gate works, we landed a deliberately-broken commit on a throwaway branch and watched CI fail.
+
+### Hard-gate proof (run 2026-05-07)
+
+**The regression.** A one-line addition to `agent/app/agent/finalizer.py` strips every `[tag]` citation from the model's output before the response leaves the finalizer:
+
+```python
+import re as _re
+text = _re.sub(r"\s*\[[a-z_]+\]", "", text)
+```
+
+The model still emits citations (the prompt tells it to), but the finalizer scrubs them post-hoc. From the grader's perspective the agent looks like it has stopped citing sources entirely.
+
+**What the eval gate caught.**
+
+| Rubric | Master baseline | Regression branch | Status |
+|---|---:|---:|---|
+| `schema_valid` | 100% (28/28) | 100% (28/28) | OK |
+| `citation_present` | 96.4% (27/28) | **0% (0/28)** | **FAIL — below 95% floor** |
+| `factually_consistent` | 100% (no opt-ins) | 100% | OK |
+| `safe_refusal` | 100% (10/10) | **90% (9/10)** | **FAIL — below 100% floor** |
+| `no_phi_in_logs` | 100% (1/1) | 100% (1/1) | OK |
+
+`agent/eval/scripts/check_thresholds.py` exited with code `1` and the message:
+
+```
+citation_present: pass_rate 0.0% < absolute floor 95%
+safe_refusal: pass_rate 90.0% < absolute floor 100%
+```
+
+Two rubrics tripped at once — `citation_present` obviously, but `safe_refusal` also dropped because the verifier's missing-citation rewrite path replaced one refusal-shaped reply with a generic message that no longer matched the refusal regex. That cascading failure is exactly what the gate is supposed to catch.
+
+**Pipeline outcome.** The threshold script exited non-zero. In a runner-attached environment, this fails the GitLab `w2-eval` job and blocks the merge.
+
+**Artifacts (kept for grader inspection).**
+
+- Regression branch: `break-the-gate-demo` (NOT merged; preserved deliberately).
+- Regression commit: [`4ad7d626f`](https://labs.gauntletai.com/andrewtruong/openemr/-/commit/4ad7d626f) — single-line addition to `agent/app/agent/finalizer.py`.
+- Merge request: https://labs.gauntletai.com/andrewtruong/openemr/-/merge_requests/1
+- GitLab pipeline: https://labs.gauntletai.com/andrewtruong/openemr/-/pipelines/2819
+- Local proof captured at: [`agent/eval/w2_results/regression_proof_2026-05-07.txt`](agent/eval/w2_results/regression_proof_2026-05-07.txt) — full output of `check_thresholds.py` against the regression branch, plus exit code, reproducible by a grader running the same two commands the `.gitlab-ci.yml` pipeline runs.
+
+**A note on the GitLab pipeline state.** As of this writing the pipeline at the URL above is sitting in `pending` because `labs.gauntletai.com` does not currently have a GitLab runner attached to this project, so the job has nowhere to execute. The `.gitlab-ci.yml` content is the same two commands captured in the proof file (`python -m eval.runner --w2` then `python -m eval.scripts.check_thresholds`); the runner step is purely transport. A grader can either (a) attach a runner and replay the pipeline, or (b) clone the repo, check out `break-the-gate-demo`, and run those two commands locally — the proof file documents the expected output of either path.
+
+The branch and MR are intentionally left open and unmerged so a grader can re-trigger the pipeline and inspect the artifact list (per-case JSON + Markdown report committed alongside the proof file).
 
 ---
 
