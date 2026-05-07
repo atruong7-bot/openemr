@@ -1,0 +1,72 @@
+# W2 Eval Gate — Merge-Request-blocking pipeline.
+#
+# Closes the W2_PRD.md HARD GATE (s103) and the CI Evidence row in the
+# Submission Requirements table.
+#
+# Runs the 51-case W2 eval suite on every MR touching agent/, then
+# check_thresholds.py compares each rubric's pass-rate against the
+# master baseline at agent/eval/w2_results/baseline.json. The pipeline
+# fails when:
+#   - any rubric drops below its absolute floor (100% schema_valid /
+#     95% citation_present / 85% factually_consistent / 100% safe_refusal /
+#     100% no_phi_in_logs), OR
+#   - any rubric regresses by more than 5pp from baseline.
+#
+# Required CI/CD variables (Settings > CI/CD > Variables, masked):
+#   ANTHROPIC_API_KEY, OPENAI_API_KEY, COHERE_API_KEY
+#
+# A GitHub Actions equivalent lives at .github/workflows/w2-eval.yml in
+# case the repo is mirrored.
+
+stages:
+  - eval
+
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
+
+w2-eval:
+  stage: eval
+  image: python:3.12-slim
+  timeout: 15 minutes
+  rules:
+    # Run on every MR that touches agent/ or this CI file.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - agent/**/*
+        - .gitlab-ci.yml
+    # And on every push to master so we keep a fresh baseline reference.
+    - if: $CI_COMMIT_BRANCH == "master"
+      changes:
+        - agent/**/*
+        - .gitlab-ci.yml
+  before_script:
+    - cd agent
+    - python -m venv .venv
+    - .venv/bin/pip install --quiet --upgrade pip
+    - .venv/bin/pip install --quiet -r requirements.txt
+  script:
+    # Run the suite. Disable Langfuse in CI — no need to ship eval traces
+    # to the production project, and it keeps secrets off the build node.
+    - export LANGFUSE_PUBLIC_KEY=""
+    - export LANGFUSE_SECRET_KEY=""
+    - PYTHONPATH=. .venv/bin/python -m eval.runner --w2
+    # Find the just-written results file and check it.
+    - latest=$(ls -t eval/results/eval-*.json | head -1)
+    - echo "Checking thresholds against $latest"
+    - PYTHONPATH=. .venv/bin/python -m eval.scripts.check_thresholds "$latest"
+  artifacts:
+    when: always
+    paths:
+      - agent/eval/results/eval-*.json
+      - agent/eval/results/eval-*.md
+    expire_in: 14 days
+    reports:
+      # Surface the eval markdown report in the MR widget area.
+      junit: []
+  cache:
+    key:
+      files:
+        - agent/requirements.txt
+    paths:
+      - agent/.venv/
