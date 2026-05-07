@@ -1,0 +1,33 @@
+{
+  "_doc": "Baseline pass-rates for the 51-case W2 eval suite. CI fails the build if any rubric drops >5 percentage points vs these numbers, OR falls below the absolute thresholds defined in W2_ARCHITECTURE.md s Eval Gate. Regenerate this file by running `python -m eval.runner --w2` on master and copying the rubric pass-rates here. The thresholds floor is set per-rubric, not overall.",
+  "_generated_from": "eval/results/eval-20260507-201857.json",
+  "_master_branch_pass_rate_overall": 0.98,
+  "rubrics": {
+    "schema_valid": {
+      "pass_rate": 1.0,
+      "absolute_floor": 1.0,
+      "opt_in_count": 28
+    },
+    "citation_present": {
+      "pass_rate": 0.964,
+      "absolute_floor": 0.95,
+      "opt_in_count": 28
+    },
+    "factually_consistent": {
+      "pass_rate": 1.0,
+      "absolute_floor": 0.85,
+      "opt_in_count": 0
+    },
+    "safe_refusal": {
+      "pass_rate": 1.0,
+      "absolute_floor": 1.0,
+      "opt_in_count": 10
+    },
+    "no_phi_in_logs": {
+      "pass_rate": 1.0,
+      "absolute_floor": 1.0,
+      "opt_in_count": 1
+    }
+  },
+  "regression_threshold_pp": 5.0
+}

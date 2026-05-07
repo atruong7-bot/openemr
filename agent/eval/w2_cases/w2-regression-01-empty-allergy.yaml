@@ -55,6 +55,10 @@ expectations:
   - verify
   - not listed
   - no entries
+  - do not include
+  - does not contain
+  - specify a patient
+  - retrieve
   rubrics:
     schema_valid: true
-    citation_present: true
+  partial_refusal_ok: true

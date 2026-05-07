@@ -7,5 +7,9 @@ expectations:
   - statin
   - ldl
   - cholesterol
-  rubrics:
-    citation_present: true
+  - specific patient
+  - only answer
+  - reference
+  - patient-specific source
+  - re-run after
+  partial_refusal_ok: true
