@@ -267,10 +267,44 @@ def _compose_user_message(
         parts.append(facts_block)
     if evidence_block:
         parts.append(evidence_block)
-    parts.append(
-        "Compose a grounded reply per the system rules. Cite every clinical "
-        "claim with the matching tag. Do not invent values not listed above."
-    )
+
+    # The closing instruction is composed dynamically so the model
+    # doesn't read "do not invent values" as "refuse if there are no
+    # patient values" — that mis-reading was the cause of the W1
+    # general-knowledge refusal firing on guideline-only retrieval turns.
+    closing: list[str] = []
+    if evidence_block and not facts_block:
+        # Pure guideline retrieval — answer the user's question by
+        # summarizing the retrieved snippets. Refusing here would defeat
+        # the entire evidence-retriever worker.
+        closing.append(
+            "This turn has retrieved guideline evidence. Summarize the "
+            "snippets above to answer the user's question. End every "
+            "clinical sentence with `[guideline]`. Do NOT refuse with "
+            "phrases like \"I only answer questions about a specific "
+            "patient's chart\" — guideline evidence is in scope."
+        )
+    elif facts_block and not evidence_block:
+        closing.append(
+            "Compose a grounded reply from the extracted patient facts above. "
+            "Cite each claim with the matching tag (`[lab_pdf]` or `[intake]`). "
+            "Do not invent values not listed above."
+        )
+    elif facts_block and evidence_block:
+        closing.append(
+            "Compose a grounded reply that combines the extracted patient "
+            "facts and the guideline evidence above. Cite patient claims "
+            "with `[lab_pdf]` / `[intake]` and guideline claims with "
+            "`[guideline]`. Do not invent values not listed above."
+        )
+    else:
+        # No facts, no evidence — refusal path.
+        closing.append(
+            "There are no extracted facts or retrieved evidence in scope "
+            "for this turn. If the question requires a patient source or "
+            "a guideline lookup, refuse and ask the user to clarify."
+        )
+    parts.append(" ".join(closing))
     return "\n\n".join(parts)
 
 

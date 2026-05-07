@@ -283,9 +283,18 @@ def verify(
     # ([lab_pdf], [labs], or otherwise patient-class). It MUST NOT be
     # supported only by a [guideline] citation. Inverse: a generic clinical
     # recommendation cannot use [lab_pdf] or [labs] as its sole evidence.
+    #
+    # Exception: when no patient-class tool results are present at all (pure
+    # guideline-retrieval turn), numeric thresholds in the reply are quoted
+    # FROM the guideline ("A1c target <7%", "BP <130/80") and ARE legitimately
+    # cited as `[guideline]`. Firing W2-3 here would block every retrieval
+    # answer that mentions a threshold, which is most of them.
+    patient_class_tags = {"lab_pdf", "intake", "lab", "med", "allergi",
+                          "encounter", "patient", "fda", "summary"}
+    has_patient_sources = bool(supported & patient_class_tags)
     has_patient_fact = bool(_NUMERIC_LAB_VALUE_RE.search(reply))
     only_guideline = used_canonical == {"guideline"}
-    if has_patient_fact and only_guideline:
+    if has_patient_fact and only_guideline and has_patient_sources:
         findings.append(
             VerificationFinding(
                 severity="block",
