@@ -34,8 +34,9 @@ pytest-asyncio==0.24.0
 #   numpy — cosine similarity over the in-memory dense matrix; no sqlite-vss
 #     because that lib needs liblapack which Railway's python:3.12-slim
 #     doesn't have. NumPy fallback is what the loader uses.
-# Cohere Rerank is intentionally NOT pinned tonight; it lands Thursday.
+#   cohere — Rerank v3 over the RRF top-20; falls back to RRF when key absent.
 pymupdf==1.24.10
 rank-bm25==0.2.2
 openai==1.51.0
 numpy>=2.0,<3
+cohere==5.11.0
