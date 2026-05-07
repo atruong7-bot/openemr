@@ -726,10 +726,14 @@
 
         const typingEl = appendTypingIndicator();
 
-        // W2: if there are extracted attachments, route through /answer so
-        // the supervisor sees them on state. Otherwise use the W1 /chat
-        // path (prompt cache stays warm, behavior unchanged).
-        const useW2 = attachments.length > 0 && attachments.some((a) => a.fhir_uuid);
+        // W2: route through /answer when either (a) there are extracted
+        // attachments the supervisor must reason over, or (b) the question
+        // looks like a guideline/standard-of-care question that needs the
+        // evidence_retriever. Plain patient-record questions still go to
+        // /chat to keep the W1 prompt cache warm.
+        const guidelinePattern = /\b(uspstf|usptf|ada|jnc[-]?8|aha|acc|cdc|recommend|recommendation|recommended|screen(ing)?|standard of care|guideline|guidelines)\b/i;
+        const looksGuideline = guidelinePattern.test(text);
+        const useW2 = (attachments.length > 0 && attachments.some((a) => a.fhir_uuid)) || looksGuideline;
 
         try {
           const headers = { 'Content-Type': 'application/json' };
