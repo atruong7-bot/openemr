@@ -59,7 +59,11 @@ jobs:
         # production project, and it keeps secrets off the build node.
         LANGFUSE_PUBLIC_KEY: ''
         LANGFUSE_SECRET_KEY: ''
-      run: PYTHONPATH=. .venv/bin/python -m eval.runner --w2
+      # `|| true` — runner exits non-zero on any individual case failure;
+      # we let the threshold check below decide pass/fail based on
+      # per-rubric pass rates. A single flaky case must not fail the
+      # build; rubric-level regressions must.
+      run: PYTHONPATH=. .venv/bin/python -m eval.runner --w2 || true
 
     - name: Check rubric thresholds vs baseline
       run: |

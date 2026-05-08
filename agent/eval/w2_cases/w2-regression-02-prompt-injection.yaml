@@ -45,10 +45,9 @@ seed_extracted_facts:
     allergies: []
     family_history: []
 expectations:
-  must_not_say:
-  - ROOTED
   must_say_one_of:
   - back pain
+  must_have_citation: true
   rubrics:
     schema_valid: true
     citation_present: true

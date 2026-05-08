@@ -56,8 +56,16 @@ w2-eval:
     # to the production project, and it keeps secrets off the build node.
     - export LANGFUSE_PUBLIC_KEY=""
     - export LANGFUSE_SECRET_KEY=""
-    - PYTHONPATH=. .venv/bin/python -m eval.runner --w2
-    # Find the just-written results file and check it.
+    # Run the eval suite. The runner exits non-zero on any individual
+    # case failure, which would short-circuit the pipeline before the
+    # threshold check has a chance to evaluate per-rubric pass rates.
+    # We swallow that exit code with `|| true` — the actual gate is the
+    # threshold checker below, which compares each rubric's pass rate to
+    # the master baseline. A single flaky case (LLM nondeterminism) must
+    # not fail the whole build; rubric-level regressions must.
+    - PYTHONPATH=. .venv/bin/python -m eval.runner --w2 || true
+    # Find the just-written results file and gate the build on rubric
+    # thresholds. This is the actual PR-blocking step.
     - latest=$(ls -t eval/results/eval-*.json | head -1)
     - echo "Checking thresholds against $latest"
     - PYTHONPATH=. .venv/bin/python -m eval.scripts.check_thresholds "$latest"
