@@ -64,12 +64,83 @@ no_phi_in_logs        100% (1/1)
 
 ### 0. Tag Thursday's submission state (do FIRST, before any Friday work)
 
-```bash
-git tag -a thursday-early-submission -m "Thursday early submission state, demo recorded and submitted 2026-05-07"
-git push origin thursday-early-submission
+✅ DONE — tag `thursday-early-submission` exists at commit `7374ef0d9` and is pushed to origin.
+
+### NEW: Port the OpenEMR patient dashboard to a modern framework
+
+**This is the biggest single Final-week deliverable.** Spec lives at `W2_FINAL_ADDITIONAL_REQUIREMENTS.md`. Quick summary:
+
+- Reimplement OpenEMR's PHP-rendered patient dashboard in a modern framework, talking to OpenEMR's existing REST + FHIR API as the data layer.
+- **Required surfaces:** OAuth2/OIDC login, patient header (name/dob/sex/MRN/active), clinical cards (Allergies, Problem List, Medications, Prescriptions, Care Team), plus ONE extra section (encounters, labs, vitals, immunizations, appointments, or notes).
+- **Required doc:** `PATIENT_DASHBOARD_MIGRATION.md` defending the framework choice + tradeoffs. The defense is graded.
+- Backend untouched. Existing UX untouched. Just the presentation layer.
+
+**Framework candidates (pick ONE based on a 5-min decision):**
+
+| Stack | Pro | Con |
+|---|---|---|
+| **Next.js + React + TypeScript** | Largest ecosystem, fhir.js client exists, easiest OAuth via NextAuth, fastest Claude can scaffold | Most boilerplate, deployment is one more service |
+| **SvelteKit + TypeScript** | Less code per feature, file-based routing, fewer abstractions | Smaller FHIR client ecosystem, slightly less Claude familiarity |
+| **HTMX + Go + Templ** | Minimal JS, server-rendered like the original (story: "modern but not SPA-for-its-sake"), easy to deploy | OAuth dance has to be hand-rolled, narrative is "we replaced PHP with Go" not "we modernized the SPA" |
+| **Phoenix LiveView + Elixir** | Real-time everything, server-state model fits clinical apps | Steepest learning curve if I haven't used Phoenix recently; deploy story messier |
+
+**My recommendation: Next.js + React + TypeScript.** Three reasons:
+1. The FHIR ecosystem in JS/TS is the most mature (`fhirclient`, `@types/fhir`, etc.) — saves you from writing FHIR resource types by hand.
+2. NextAuth.js + Keycloak/OpenEMR's OAuth2 integration is well-documented; the auth dance is the riskiest part of this project and the JS ecosystem has the most paved roads.
+3. Claude Code can scaffold the cards quickly; cohort + grader familiarity with the stack means defensible at grading time.
+
+**Defense talking points to land in `PATIENT_DASHBOARD_MIGRATION.md`:**
+- Why TS over PHP: type safety on FHIR resources catches mismatched-shape bugs that PHP runs into at template-render time. Fewer surprises at the boundary.
+- Why React (not Vue, not Solid): the OpenEMR community is already producing some React tooling for the FHIR side; staying inside the dominant ecosystem is the pragmatic choice for a multi-developer codebase.
+- Why Next.js (not bare React): server components + RSC streaming let us render the patient header before the cards finish loading, which is the right UX for a clinic where every second matters.
+- Tradeoffs: SSR adds a deploy target (Vercel/Railway/Node host). Bundle size is larger than a hand-rolled vanilla-JS app. Build step is heavier than PHP's "save and reload."
+- What we gained: type-checked FHIR access, hot-reload dev loop, isolated component testing (Jest/Vitest), explicit data-fetch boundaries (server vs. client).
+
+**Estimate: 8–12 hours realistic.** OAuth2 is the biggest unknown; cards are mostly mechanical once the FHIR client is wired.
+
+**Suggested file layout:**
+```
+dashboard/                      ← new top-level dir, sibling of agent/
+  package.json
+  next.config.js
+  tsconfig.json
+  app/
+    layout.tsx
+    page.tsx                    ← redirects to /patients
+    api/auth/[...nextauth]/route.ts
+    patients/
+      page.tsx                  ← list of patients
+      [pid]/
+        page.tsx                ← dashboard layout w/ header + cards
+        layout.tsx
+        components/
+          PatientHeader.tsx
+          AllergiesCard.tsx
+          ProblemListCard.tsx
+          MedicationsCard.tsx
+          PrescriptionsCard.tsx
+          CareTeamCard.tsx
+          EncountersCard.tsx    ← the "one additional section"
+  lib/
+    fhir.ts                     ← typed FHIR client wrapping fetch
+    auth.ts                     ← OAuth2 config
+  Dockerfile                    ← for Railway deploy
+  railway.toml
+PATIENT_DASHBOARD_MIGRATION.md   ← graded defense doc
 ```
 
-This is your rollback target if any of the Friday/Saturday work breaks the demo flow. ~30 seconds.
+**OpenEMR endpoints you'll be hitting** (all already deployed on the production OpenEMR):
+- `GET /apis/default/fhir/metadata` — capability statement
+- `GET /apis/default/fhir/Patient/{uuid}` — patient header
+- `GET /apis/default/fhir/AllergyIntolerance?patient={uuid}` — allergies
+- `GET /apis/default/fhir/Condition?patient={uuid}` — problem list
+- `GET /apis/default/fhir/MedicationRequest?patient={uuid}` — prescriptions
+- `GET /apis/default/fhir/MedicationStatement?patient={uuid}` — medications
+- `GET /apis/default/fhir/CareTeam?patient={uuid}` — care team
+- `GET /apis/default/fhir/Encounter?patient={uuid}` — encounters (your "extra section")
+- OAuth: `https://openemr-production-6c45.up.railway.app/oauth2/default/authorize` (auth code grant for human users)
+
+**One important constraint:** the Week 2 agent uses SMART Backend Services (client_credentials, system scopes). The dashboard needs **user-facing OAuth** (Authorization Code Grant + PKCE, `user/*` scopes). That's a separate OAuth client that needs registering in OpenEMR's Admin → System → API Clients. Don't reuse the agent's client.
 
 ### Hard requirements still missing (PRD §Submission Requirements)
 
