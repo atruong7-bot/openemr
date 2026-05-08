@@ -80,26 +80,49 @@ def _state_summary(state: W2State) -> dict[str, Any]:
 def decide_route(state: W2State) -> tuple[Route, str]:
     """Pure routing function. Returns (route, reason).
 
-    Ordered checks; first match wins. Order matters — pending documents must
-    be processed before retrieval (the user may have asked an evidence
-    question that needs the document's facts as context).
+    Ordered checks; first match wins.
+
+    Routing priorities:
+      1. Pending documents must be extracted first.
+      2. If the user is asking a guideline-shaped question AND the evidence
+         retriever hasn't run yet this turn, route to it — even when
+         extracted patient facts are already in state. Mixed questions
+         (patient context + guideline lookup) need BOTH classes of source.
+      3. Otherwise, if material is already on state (extracted facts or
+         retrieved evidence), compose the final answer.
+      4. Pure guideline question with empty state → retriever (existing
+         cold path).
+      5. Default → W1 qa worker.
     """
     pending = state.get("pending_documents") or []
     extracted = state.get("extracted_facts") or []
     evidence = state.get("evidence") or []
+    history = state.get("routing_history") or []
     user_text = _last_user_text(state)
 
     if pending:
         return ("intake_extractor", f"{len(pending)} pending document(s) to extract before answering")
 
-    # If we already have material to compose a grounded answer, finalize.
-    # This covers the case where a worker just returned and the supervisor
-    # is being asked "anything else?".
+    # Has the evidence retriever already run this turn? If yes, we must
+    # NOT re-route to it (we'd loop). We detect prior retrieval by the
+    # presence of an `evidence_retriever` `to_node` in routing_history.
+    retriever_ran = any(
+        isinstance(h, dict) and h.get("to_node") == "evidence_retriever"
+        for h in history
+    )
+
+    # The user is asking for guideline-backed advice and the retriever
+    # hasn't run yet. Run it now, even if extracted_facts is non-empty.
+    # This handles mixed questions like "Given his CBC, what does ADA
+    # recommend?" — the supervisor needs both patient-class and
+    # guideline-class sources before composing the final answer.
+    if _looks_like_evidence_question(user_text) and not retriever_ran:
+        return ("evidence_retriever", "user message references guideline/recommendation phrasing")
+
+    # We have material to compose a grounded answer (either retrieved
+    # evidence, extracted facts, or both). Finalize.
     if extracted or evidence:
         return ("final", "have extracted facts and/or guideline evidence; composing answer")
-
-    if _looks_like_evidence_question(user_text):
-        return ("evidence_retriever", "user message references guideline/recommendation phrasing")
 
     return ("qa", "plain patient-record question; routing to W1 chat-loop worker")
 
