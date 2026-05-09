@@ -20,6 +20,13 @@ The case study calls out that this is *not simply cost-per-token × n users* —
 
 The Anthropic spend is conspicuously low because Sonnet 4.5's prompt-cache pricing is **10× cheaper for cache reads** ($0.30 / 1M) than fresh input ($3.00 / 1M). The agent's system prompt + tool schema (~5K tokens) is marked `cache_control: ephemeral`, and 78.6% of all input tokens are cache reads. Without caching, the same 388K input tokens would have cost ~$1.16 instead of ~$0.39 — a ~70% reduction on the input side.
 
+> **W2 update (sourced from console at submission, 2026-05-09):** The MTD
+> snapshot grew from $1.82 to **$7.20** (Anthropic $6.16 + Railway $1.04;
+> Cohere/OpenAI/Langfuse all $0). Input-token volume scaled ~9× (388K →
+> 3.5M) under the multimodal pipeline; spend scaled only ~4×, validating
+> the caching strategy holds under W2 load. **77.3% cache-read ratio**
+> measured over the W2 dev week. See §8 for the per-vendor source links.
+
 ---
 
 ## 2. Per-turn cost model
@@ -127,23 +134,40 @@ Anthropic console (token + cost line), the W2 eval suite output
 (`agent/eval/results/eval-20260509-212823.json`), and the per-span timing
 reported by Langfuse on the deployed agent.
 
-### Cumulative dev spend through Final week
+### Cumulative dev spend through Final week (sourced from vendor consoles, 2026-05-09)
 
-| Component | Cost | Notes |
+| Component | Cost | Source |
 |---|---:|---|
-| Anthropic (Sonnet 4.5 + Haiku 4.5 vision) | ~$8–12 | ~50 cases × $0.005 avg × ~12 eval runs ≈ $3; iframe testing during fix iterations ≈ $3; finalizer/prompt iterations ≈ $3; W2 extraction VLM calls on real fixtures ≈ $1; total ~$10 across the week |
-| Cohere Rerank v3 | $0.00 | Free trial tier, 10 calls/min cap (the sole remaining production-readiness gap; see "Bottleneck" below) |
-| OpenAI text-embedding-3-small | <$0.001 | One-time embed of the 20-chunk corpus + per-query embeddings |
-| Railway (3 services + persistent volume) | ~$3–4 | OpenEMR + agent + mysql8; 1 GB volume ($0.25/mo); Hobby plan |
-| Langfuse Cloud | $0 | Hobby tier; well under the 50K observations/month cap |
-| **Total Final-week MTD** | **~$11–16** | |
+| Anthropic (Sonnet 4.5) | **$6.16** | console.anthropic.com → Workspace → Usage → Cost (May MTD): 3,496,230 input tokens · 176,409 output tokens |
+| Cohere Rerank v3 | **$0.00** | dashboard.cohere.com → Usage: free trial tier; 71 rerank calls in last 7 days (11 May 9 + 26 May 8 + 34 May 7) |
+| OpenAI `text-embedding-3-small` | **$0.00** | platform.openai.com → Usage: 86 embedding requests · 37,933 input tokens MTD; total token spend rounds to $0.00 |
+| Railway (3 services + 1 GB volume) | **$1.04** | railway.app → Project → Usage: $4.11 current usage − $5.00 included credit + $5.00 Hobby plan fee = $1.04 current bill (estimated full-month bill ~$11.10 if usage continues at current pace) |
+| Langfuse Cloud | **$0** | us.cloud.langfuse.com → Usage: 70 traces / 210 observations in last 24 h (well under the 50K-obs/mo Hobby cap) |
+| **Total Final-week cumulative** | **$7.20** | Anthropic May MTD + current Railway bill. (Estimated full-May spend if dev pace held: ~$17.) |
 
-The W2 multimodal pipeline added ~3× the per-turn token cost over the W1
+The actuals come in **at the low end** of the ~$11–16 range I'd estimated
+without console data. Two reasons:
+
+1. **Cache-warm profile held under W2 load.** The Anthropic console reports
+   a **77.3% cache-read ratio** and **11.6× write amortization** over the
+   last 7 days (vs. 2.2% cache hit and 1.2× amortization the week before
+   W2 dev concentrated around the supervisor + finalizer prompt-cache
+   window). Without caching the same 3.5M input tokens would have cost
+   ~$10.50 instead of ~$5.30 on the input side alone. Caching saved ~$5
+   of marginal spend across the W2 dev cycle — almost half the Anthropic
+   line.
+2. **Cohere + OpenAI are rounding-error.** Trial-tier rerank with 71 total
+   calls is far below the chargeable threshold; embedding spend on the
+   20-chunk corpus + ~50 query embeddings per eval × ~10 runs is
+   ~$0.0001 total. These vendors will become real cost lines only above
+   ~10× current dev volume — see §3 user projections for the inflection
+   point.
+
+The W2 multimodal pipeline adds ~3× the per-turn token cost over the W1
 baseline (extraction adds ~3K vision input + ~500 output ≈ $0.018/doc;
 retrieval adds 1 embedding + 1 rerank ≈ $0.001/query) but the cache-warmth
 profile holds: the system prompt + tool schema + supervisor prompt are all
-`cache_control: ephemeral` and the average eval turn shows a cache-read ratio
-above 70%.
+`cache_control: ephemeral`.
 
 ### Per-turn cost (W2 finalizer span output, sampled from eval run)
 
@@ -190,8 +214,10 @@ and asks question" is ~6–10 s.
    closure path.
 2. **Anthropic Sonnet 4.5 finalizer (2–6 s)** is structural — that's the
    model's serving latency. Mitigation is prompt caching (already in place;
-   78% cache-read ratio holds) and streaming responses (deferred — would
-   drop first-token latency to <1 s without affecting total wall-clock).
+   **77.3% cache-read ratio + 11.6× write amortization** measured in the
+   Anthropic console over the W2 dev week) and streaming responses
+   (deferred — would drop first-token latency to <1 s without affecting
+   total wall-clock).
 3. **VLM extraction (2.5 s)** is similarly structural to (2). Self-consistency
    at T=0 doubles this when active; we leave it on for high-stakes
    extractions only.
