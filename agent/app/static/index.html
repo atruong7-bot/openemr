@@ -862,8 +862,8 @@
           }
           const loadingTask = window.pdfjsLib.getDocument({ data: bytes });
           const pdf = await loadingTask.promise;
-          const pageNum = Math.min(parsePageNumber(fact.where), pdf.numPages);
-          const page = await pdf.getPage(pageNum);
+          const renderPageNum = Math.min(pageNum, pdf.numPages);
+          const page = await pdf.getPage(renderPageNum);
 
           // The iframe (when embedded inside OpenEMR) constrains the modal
           // viewport, so target the *actual* available width minus padding,
