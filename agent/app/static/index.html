@@ -823,8 +823,14 @@
         pdfStatus.textContent = 'Loading document…';
 
         try {
-          const url = `/pdf/${encodeURIComponent(fact.sourceId)}`;
-          const headers = { Accept: 'application/pdf, image/*' };
+          // The agent's /pdf endpoint rasterizes PDFs to PNG via PyMuPDF
+          // by default — sidesteps PDF.js color-rendering issues with
+          // some lab PDFs (CMYK / DeviceN color spaces render tinted in
+          // the browser). Pass the page number from the citation so we
+          // get the right page rasterized server-side.
+          const pageNum = parsePageNumber(fact.where);
+          const url = `/pdf/${encodeURIComponent(fact.sourceId)}?page=${pageNum}`;
+          const headers = { Accept: 'image/*, application/pdf' };
           if (embedToken) {
             headers['X-Copilot-Token'] = embedToken;
           }
@@ -835,8 +841,11 @@
           const mime = resp.headers.get('content-type') || '';
           const bytes = await resp.arrayBuffer();
 
+          // Server-side rasterization returns image/png; render via the
+          // image path (which handles bbox overlay too — we re-use the
+          // image renderer but show the bbox highlight when present).
           if (mime.startsWith('image/')) {
-            await renderImageWithFallback(bytes, mime, fact);
+            await renderImageWithBbox(bytes, mime, fact);
             return;
           }
           if (!mime.includes('pdf') && !mime.includes('octet-stream')) {
@@ -944,6 +953,81 @@
           pdfStatus.textContent =
             'Could not load preview' +
             (err && err.message ? `: ${err.message}` : '') + '.';
+        }
+      }
+
+      async function renderImageWithBbox(bytes, mime, fact) {
+        // Render the rasterized PDF page (PNG from server) with the bbox
+        // highlight overlaid. Same scaling logic as renderImageWithFallback,
+        // but we also paint the bbox highlight when the citation has one.
+        const blob = new Blob([bytes], { type: mime || 'image/png' });
+        const url = URL.createObjectURL(blob);
+        try {
+          const img = new Image();
+          await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+            img.src = url;
+          });
+          const modalBody = document.getElementById('pdf-modal-body');
+          const availWidth =
+            (modalBody && modalBody.clientWidth) ||
+            pdfModal.clientWidth ||
+            window.innerWidth ||
+            720;
+          const cssWidth = Math.max(280, availWidth - 32);
+          const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+          const scale = cssWidth / img.naturalWidth;
+          const cssHeight = img.naturalHeight * scale;
+          pdfCanvas.width = img.naturalWidth * scale * dpr;
+          pdfCanvas.height = cssHeight * dpr;
+          pdfCanvasWrap.style.width = cssWidth + 'px';
+          pdfCanvasWrap.style.height = cssHeight + 'px';
+          pdfCanvas.style.width = cssWidth + 'px';
+          pdfCanvas.style.height = cssHeight + 'px';
+          const ctx = pdfCanvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, pdfCanvas.width, pdfCanvas.height);
+          ctx.drawImage(img, 0, 0, pdfCanvas.width, pdfCanvas.height);
+          pdfCanvasWrap.style.display = 'block';
+          pdfStatus.textContent = '';
+
+          const bbox = (fact.citation && fact.citation.bbox) || null;
+          if (bbox && Array.isArray(bbox) && bbox.length === 4) {
+            const [x0, y0, x1, y1] = bbox;
+            const w = x1 - x0;
+            const h = y1 - y0;
+            const looksGarbage =
+              w <= 0 || h <= 0 || w > 0.7 || h > 0.7 ||
+              x0 < 0 || y0 < 0 || x1 > 1 || y1 > 1;
+            if (looksGarbage) {
+              pdfBboxEl.style.display = 'none';
+              pdfStatus.innerHTML =
+                '<span id="pdf-modal-badge">bbox unavailable for this citation</span>';
+            } else {
+              const left = x0 * cssWidth;
+              const top = y0 * cssHeight;
+              const widthPx = w * cssWidth;
+              const heightPx = h * cssHeight;
+              pdfBboxEl.style.left = left + 'px';
+              pdfBboxEl.style.top = top + 'px';
+              pdfBboxEl.style.width = widthPx + 'px';
+              pdfBboxEl.style.height = heightPx + 'px';
+              pdfBboxEl.style.display = 'block';
+              if (modalBody) {
+                const targetTop = Math.max(
+                  0, top - modalBody.clientHeight / 2 + heightPx / 2,
+                );
+                modalBody.scrollTo({ top: targetTop, behavior: 'instant' });
+              }
+            }
+          } else {
+            pdfBboxEl.style.display = 'none';
+            pdfStatus.innerHTML =
+              '<span id="pdf-modal-badge">no bbox captured for this citation</span>';
+          }
+        } finally {
+          URL.revokeObjectURL(url);
         }
       }
 

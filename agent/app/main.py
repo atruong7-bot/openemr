@@ -320,20 +320,31 @@ async def extract(
 @app.get("/pdf/{fhir_uuid}")
 async def pdf_proxy(
     fhir_uuid: str,
+    page: int = 1,
+    raw: int = 0,
     principal: EmbedPrincipal = Depends(require_embed_principal),
     x_copilot_token: str | None = Header(default=None, alias="X-Copilot-Token"),
 ) -> Response:
-    """Stream a document by FHIR Binary id to the iframe for PDF.js rendering.
+    """Stream a document by FHIR Binary id for the citation bbox overlay.
 
-    The chat panel needs the raw bytes to draw the bbox overlay (PRD §5).
-    Browsers can't talk to OpenEMR's FHIR Binary endpoint directly because the
-    OAuth grant lives on the agent (system scope), so the agent proxies the
-    fetch behind the same HMAC embed token that gates `/answer` and `/extract`.
+    Default behavior renders the requested ``page`` of the source PDF to a
+    PNG via PyMuPDF and returns the rasterized image. This sidesteps PDF.js
+    color-rendering issues (some lab PDFs use color spaces PDF.js doesn't
+    handle correctly, producing tinted output in the browser even though the
+    source PDF is normal white-on-black). PyMuPDF rasterization is the same
+    code path the bbox extractor uses, so the rendered image is pixel-aligned
+    with the bbox coordinates by construction.
 
-    The token's `patient_pid` claim is verified, but we cannot enforce that
-    `fhir_uuid` belongs to that patient without an extra FHIR lookup; the
-    upstream OpenEMR scope check is the authority on read access. This is the
-    same trust posture as `/extract`.
+    Pass ``?raw=1`` to bypass rasterization and stream the raw bytes (used
+    for downloads or for clients that want to render the PDF themselves).
+
+    Image inputs (PNG/JPG, e.g. scanned intake forms) are streamed unchanged
+    regardless of ``raw``.
+
+    The token's ``patient_pid`` claim is verified, but we cannot enforce that
+    ``fhir_uuid`` belongs to that patient without an extra FHIR lookup; the
+    upstream OpenEMR scope check is the authority on read access. This is
+    the same trust posture as ``/extract``.
     """
     from app.extraction.persist import (
         OpenEMRAPIError,
@@ -347,6 +358,8 @@ async def pdf_proxy(
         user_id=principal.user_id,
         patient_pid=principal.patient_pid,
         fhir_uuid=fhir_uuid,
+        page=page,
+        raw=raw,
     )
 
     try:
@@ -359,10 +372,47 @@ async def pdf_proxy(
     except OpenEMRAPIError as exc:
         raise HTTPException(status_code=exc.status, detail="upstream_error") from exc
 
+    is_pdf = mime.startswith("application/pdf") or mime.startswith("application/octet-stream")
+    if not is_pdf or raw:
+        # Image input or explicit raw request — stream untouched.
+        return Response(
+            content=body,
+            media_type=mime,
+            headers={"Cache-Control": "private, max-age=300"},
+        )
+
+    # Rasterize the requested page to PNG via PyMuPDF. Render at 144 DPI for
+    # reasonable on-screen quality without huge payloads.
+    try:
+        import fitz  # PyMuPDF
+
+        doc = fitz.open(stream=body, filetype="pdf")
+        try:
+            n_pages = doc.page_count
+            page_idx = max(0, min(page - 1, n_pages - 1))
+            pdf_page = doc[page_idx]
+            pix = pdf_page.get_pixmap(dpi=144, alpha=False)
+            png_bytes = pix.tobytes("png")
+        finally:
+            doc.close()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("pdf_rasterize_failed", error=str(exc))
+        # Fall back to the raw PDF if rasterization fails — the browser
+        # might still render it acceptably.
+        return Response(
+            content=body,
+            media_type=mime,
+            headers={"Cache-Control": "private, max-age=300"},
+        )
+
     return Response(
-        content=body,
-        media_type=mime,
-        headers={"Cache-Control": "private, max-age=300"},
+        content=png_bytes,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "private, max-age=300",
+            "X-PDF-Page": str(page_idx + 1),
+            "X-PDF-Total-Pages": str(n_pages),
+        },
     )
 
 
