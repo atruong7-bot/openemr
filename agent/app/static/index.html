@@ -301,6 +301,92 @@
     }
     .sources-panel .group { margin-bottom: 8px; }
     .sources-panel .group:last-child { margin-bottom: 0; }
+
+    /* Citation pill click-to-source — Final-week PDF.js bbox overlay */
+    .sources-panel .source[data-pdf-source] { cursor: pointer; }
+    .sources-panel .source[data-pdf-source]:hover .tag {
+      background: var(--primary);
+      color: var(--surface);
+      border-color: var(--primary);
+    }
+
+    /* PDF preview modal */
+    #pdf-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 9999;
+      align-items: center;
+      justify-content: center;
+    }
+    #pdf-modal[aria-hidden="false"] { display: flex; }
+    #pdf-modal-card {
+      background: var(--surface);
+      border-radius: 8px;
+      max-width: 92vw;
+      max-height: 92vh;
+      width: 720px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+    }
+    #pdf-modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    #pdf-modal-close {
+      cursor: pointer;
+      background: none;
+      border: 0;
+      font-size: 20px;
+      line-height: 1;
+      color: var(--muted);
+    }
+    #pdf-modal-body {
+      flex: 1;
+      overflow: auto;
+      padding: 12px;
+      background: #1c1f24;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+    }
+    #pdf-canvas-wrap {
+      position: relative;
+      background: #fff;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    }
+    #pdf-canvas { display: block; }
+    #pdf-bbox {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(255, 235, 59, 0.32);
+      border: 2px solid #c0392b;
+      box-sizing: border-box;
+    }
+    #pdf-modal-status {
+      padding: 14px;
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+      width: 100%;
+    }
+    #pdf-modal-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 8px;
+      background: var(--code-bg);
+      color: var(--muted);
+      font-size: 11px;
+      margin-left: 8px;
+    }
     .route-trail {
       font-size: 11px;
       color: var(--muted);
@@ -308,8 +394,27 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
   </style>
+  <!-- PDF.js for the citation-pill bbox overlay (PRD §5). Loaded async; the
+       overlay code degrades gracefully if the CDN is unreachable. -->
+  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs" type="module"></script>
 </head>
 <body>
+  <!-- PDF preview modal — opened by clicking a [lab_pdf] / [intake] citation -->
+  <div id="pdf-modal" aria-hidden="true" role="dialog" aria-label="Document preview">
+    <div id="pdf-modal-card">
+      <div id="pdf-modal-header">
+        <span id="pdf-modal-title">Document preview</span>
+        <button type="button" id="pdf-modal-close" aria-label="Close">×</button>
+      </div>
+      <div id="pdf-modal-body">
+        <div id="pdf-canvas-wrap" style="display:none">
+          <canvas id="pdf-canvas"></canvas>
+          <div id="pdf-bbox" style="display:none"></div>
+        </div>
+        <div id="pdf-modal-status">Loading…</div>
+      </div>
+    </div>
+  </div>
   <header id="app-header">
     <h1>Clinical Co-Pilot</h1>
     <span class="meta">OpenEMR Early Submission · synthetic data only</span>
@@ -533,6 +638,10 @@
         const docFacts = [];
         (opts.extractedFacts || []).forEach((env) => {
           if (!env || !env.ok) return;
+          // The fhir_uuid on the envelope is what the agent's /pdf/{uuid}
+          // proxy expects — use it as the click-to-source key so clicking
+          // any pill from this document opens the SAME PDF.
+          const sourceId = env.fhir_uuid || null;
           if (env.lab_report && Array.isArray(env.lab_report.results)) {
             env.lab_report.results.forEach((r) => {
               docFacts.push({
@@ -540,6 +649,8 @@
                 line: `${r.test_name}: ${r.value} ${r.unit} (${r.abnormal_flag})`,
                 where: r.citation && (r.citation.page_or_section || ''),
                 quote: r.citation && r.citation.quote_or_value,
+                citation: r.citation,
+                sourceId,
               });
             });
           }
@@ -554,6 +665,8 @@
                   line: `Demographics: ${name || ''} ${d.date_of_birth ? 'dob ' + d.date_of_birth : ''}`,
                   where: d.citation && d.citation.page_or_section,
                   quote: d.citation && d.citation.quote_or_value,
+                  citation: d.citation,
+                  sourceId,
                 });
               }
             }
@@ -563,6 +676,8 @@
                 line: `Chief concern: ${ifd.chief_concern}`,
                 where: ifd.chief_concern_citation && ifd.chief_concern_citation.page_or_section,
                 quote: ifd.chief_concern_citation && ifd.chief_concern_citation.quote_or_value,
+                citation: ifd.chief_concern_citation,
+                sourceId,
               });
             }
             (ifd.allergies || []).forEach((a) => {
@@ -571,6 +686,8 @@
                 line: `Allergy: ${a.substance}${a.reaction ? ' (' + a.reaction + ')' : ''}`,
                 where: a.citation && a.citation.page_or_section,
                 quote: a.citation && a.citation.quote_or_value,
+                citation: a.citation,
+                sourceId,
               });
             });
             (ifd.current_medications || []).forEach((m) => {
@@ -579,6 +696,8 @@
                 line: `Medication: ${m.name}${m.dose ? ' ' + m.dose : ''}${m.frequency ? ' ' + m.frequency : ''}`,
                 where: m.citation && m.citation.page_or_section,
                 quote: m.citation && m.citation.quote_or_value,
+                citation: m.citation,
+                sourceId,
               });
             });
           }
@@ -593,6 +712,14 @@
             div.innerHTML = `<span class="tag">[${f.tag}]</span>${escapeHtml(f.line)} `
               + `<span class="where">${escapeHtml(f.where || '')}</span>`
               + (f.quote ? `<br/><span class="quote">"${escapeHtml(f.quote)}"</span>` : '');
+            // PDF.js bbox overlay: clicking a doc-source pill opens the
+            // source document at the cited page with the bbox highlighted.
+            // Only wire it up when we actually have something to show.
+            if (f.sourceId) {
+              div.dataset.pdfSource = f.sourceId;
+              div.title = 'Click to view in document';
+              div.addEventListener('click', () => openPdfOverlay(f));
+            }
             groupPatient.appendChild(div);
           });
           panel.appendChild(groupPatient);
@@ -632,6 +759,167 @@
           .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
       }
+
+      // ----------------------------------------------------------------
+      // PDF.js bbox overlay — Final-week PRD §5
+      // ----------------------------------------------------------------
+      // Captures source_id + bbox + page_or_section from each citation
+      // and renders the source PDF with the bbox highlighted on click.
+      // Falls back to "scanned image" badge for PNG-source citations
+      // (Reyes / Kowalski intake fixtures, where bbox is null).
+      const pdfModal = document.getElementById('pdf-modal');
+      const pdfCanvas = document.getElementById('pdf-canvas');
+      const pdfCanvasWrap = document.getElementById('pdf-canvas-wrap');
+      const pdfBboxEl = document.getElementById('pdf-bbox');
+      const pdfStatus = document.getElementById('pdf-modal-status');
+      const pdfTitle = document.getElementById('pdf-modal-title');
+      const pdfClose = document.getElementById('pdf-modal-close');
+
+      function closePdfOverlay() {
+        if (!pdfModal) return;
+        pdfModal.setAttribute('aria-hidden', 'true');
+        if (pdfCanvasWrap) pdfCanvasWrap.style.display = 'none';
+        if (pdfBboxEl) pdfBboxEl.style.display = 'none';
+        if (pdfStatus) pdfStatus.textContent = '';
+      }
+
+      if (pdfClose) pdfClose.addEventListener('click', closePdfOverlay);
+      if (pdfModal) {
+        pdfModal.addEventListener('click', (e) => {
+          if (e.target === pdfModal) closePdfOverlay();
+        });
+      }
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closePdfOverlay();
+      });
+
+      // Parse "p.2" -> 2; default 1.
+      function parsePageNumber(pageOrSection) {
+        const m = String(pageOrSection || '').match(/p\.?\s*(\d+)/i);
+        return m ? Math.max(1, parseInt(m[1], 10)) : 1;
+      }
+
+      async function openPdfOverlay(fact) {
+        if (!pdfModal || !fact || !fact.sourceId) return;
+        pdfModal.setAttribute('aria-hidden', 'false');
+        const labelBits = [
+          `[${fact.tag}]`,
+          fact.where || '',
+          fact.quote ? `"${fact.quote.slice(0, 60)}"` : '',
+        ].filter(Boolean);
+        pdfTitle.textContent = labelBits.join(' ');
+        if (pdfCanvasWrap) pdfCanvasWrap.style.display = 'none';
+        if (pdfBboxEl) pdfBboxEl.style.display = 'none';
+        pdfStatus.textContent = 'Loading document…';
+
+        try {
+          const url = `/pdf/${encodeURIComponent(fact.sourceId)}`;
+          const headers = { Accept: 'application/pdf, image/*' };
+          if (embedToken) {
+            headers['X-Copilot-Token'] = embedToken;
+          }
+          const resp = await fetch(url, { headers });
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}`);
+          }
+          const mime = resp.headers.get('content-type') || '';
+          const bytes = await resp.arrayBuffer();
+
+          if (mime.startsWith('image/')) {
+            await renderImageWithFallback(bytes, mime, fact);
+            return;
+          }
+          if (!mime.includes('pdf') && !mime.includes('octet-stream')) {
+            await renderImageWithFallback(bytes, mime, fact);
+            return;
+          }
+
+          if (!window.pdfjsLib) {
+            pdfStatus.textContent =
+              'PDF viewer is still loading — try again in a moment.';
+            return;
+          }
+          const loadingTask = window.pdfjsLib.getDocument({ data: bytes });
+          const pdf = await loadingTask.promise;
+          const pageNum = Math.min(parsePageNumber(fact.where), pdf.numPages);
+          const page = await pdf.getPage(pageNum);
+          const targetWidth = Math.min(680, pdfModal.clientWidth - 80);
+          const viewportRaw = page.getViewport({ scale: 1 });
+          const scale = targetWidth / viewportRaw.width;
+          const viewport = page.getViewport({ scale });
+          pdfCanvas.width = viewport.width;
+          pdfCanvas.height = viewport.height;
+          const ctx = pdfCanvas.getContext('2d');
+          await page.render({ canvasContext: ctx, viewport }).promise;
+          pdfCanvasWrap.style.display = 'block';
+          pdfStatus.textContent = '';
+
+          const bbox = (fact.citation && fact.citation.bbox) || null;
+          if (bbox && Array.isArray(bbox) && bbox.length === 4) {
+            const [x0, y0, x1, y1] = bbox;
+            // bbox is normalized [0..1]; convert to canvas pixels.
+            pdfBboxEl.style.left = (x0 * viewport.width) + 'px';
+            pdfBboxEl.style.top = (y0 * viewport.height) + 'px';
+            pdfBboxEl.style.width = ((x1 - x0) * viewport.width) + 'px';
+            pdfBboxEl.style.height = ((y1 - y0) * viewport.height) + 'px';
+            pdfBboxEl.style.display = 'block';
+          } else {
+            pdfBboxEl.style.display = 'none';
+            pdfStatus.textContent = '';
+          }
+        } catch (err) {
+          pdfStatus.textContent =
+            'Could not load preview' +
+            (err && err.message ? `: ${err.message}` : '') + '.';
+        }
+      }
+
+      async function renderImageWithFallback(bytes, mime, fact) {
+        // Scanned PNG/JPG citations don't have bboxes; render the image
+        // and surface a "scanned image — no overlay" badge so the user
+        // sees the source without a misleading highlight.
+        const blob = new Blob([bytes], { type: mime || 'image/png' });
+        const url = URL.createObjectURL(blob);
+        try {
+          const img = new Image();
+          await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+            img.src = url;
+          });
+          const targetWidth = Math.min(680, pdfModal.clientWidth - 80);
+          const scale = targetWidth / img.naturalWidth;
+          pdfCanvas.width = img.naturalWidth * scale;
+          pdfCanvas.height = img.naturalHeight * scale;
+          const ctx = pdfCanvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, pdfCanvas.width, pdfCanvas.height);
+          pdfCanvasWrap.style.display = 'block';
+          pdfBboxEl.style.display = 'none';
+          pdfStatus.innerHTML = '<span id="pdf-modal-badge">scanned image — no overlay</span>';
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
+
+      // pdf.js v4 ships as ESM at /build/pdf.min.mjs and exposes itself on
+      // globalThis as `pdfjsLib` after the module evaluates. Wait for it.
+      function awaitPdfLib(maxMs = 5000) {
+        const start = Date.now();
+        return new Promise((resolve) => {
+          (function tick() {
+            if (window.pdfjsLib) return resolve(true);
+            if (Date.now() - start > maxMs) return resolve(false);
+            setTimeout(tick, 100);
+          })();
+        });
+      }
+      // Configure worker once available.
+      awaitPdfLib().then((ok) => {
+        if (ok && window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+            'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+        }
+      });
 
       function appendMessage(role, text, opts = {}) {
         if (emptyHint && emptyHint.parentNode) emptyHint.remove();

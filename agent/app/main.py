@@ -25,7 +25,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -314,6 +314,55 @@ async def extract(
         error=result.get("error"),
         message=result.get("message"),
         source_record_id=result.get("source_record_id"),
+    )
+
+
+@app.get("/pdf/{fhir_uuid}")
+async def pdf_proxy(
+    fhir_uuid: str,
+    principal: EmbedPrincipal = Depends(require_embed_principal),
+    x_copilot_token: str | None = Header(default=None, alias="X-Copilot-Token"),
+) -> Response:
+    """Stream a document by FHIR Binary id to the iframe for PDF.js rendering.
+
+    The chat panel needs the raw bytes to draw the bbox overlay (PRD §5).
+    Browsers can't talk to OpenEMR's FHIR Binary endpoint directly because the
+    OAuth grant lives on the agent (system scope), so the agent proxies the
+    fetch behind the same HMAC embed token that gates `/answer` and `/extract`.
+
+    The token's `patient_pid` claim is verified, but we cannot enforce that
+    `fhir_uuid` belongs to that patient without an extra FHIR lookup; the
+    upstream OpenEMR scope check is the authority on read access. This is the
+    same trust posture as `/extract`.
+    """
+    from app.extraction.persist import (
+        OpenEMRAPIError,
+        OpenEMRForbiddenError,
+        fetch_document_bytes,
+    )
+
+    log = get_logger("pdf_proxy")
+    log.info(
+        "pdf_proxy_request",
+        user_id=principal.user_id,
+        patient_pid=principal.patient_pid,
+        fhir_uuid=fhir_uuid,
+    )
+
+    try:
+        body, mime = await fetch_document_bytes(
+            fhir_uuid=fhir_uuid,
+            embed_token=x_copilot_token or "",
+        )
+    except OpenEMRForbiddenError as exc:
+        raise HTTPException(status_code=403, detail="forbidden") from exc
+    except OpenEMRAPIError as exc:
+        raise HTTPException(status_code=exc.status, detail="upstream_error") from exc
+
+    return Response(
+        content=body,
+        media_type=mime,
+        headers={"Cache-Control": "private, max-age=300"},
     )
 
 
