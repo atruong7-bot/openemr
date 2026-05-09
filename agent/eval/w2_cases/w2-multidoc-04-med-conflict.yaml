@@ -113,3 +113,4 @@ expectations:
   rubrics:
     schema_valid: true
     citation_present: true
+    factually_consistent: true
