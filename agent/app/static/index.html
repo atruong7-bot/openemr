@@ -352,8 +352,8 @@
     #pdf-modal-body {
       flex: 1;
       overflow: auto;
-      padding: 12px;
-      background: #1c1f24;
+      padding: 16px;
+      background: #f0f1f3;
       display: flex;
       align-items: flex-start;
       justify-content: center;
@@ -361,18 +361,22 @@
     #pdf-canvas-wrap {
       position: relative;
       background: #fff;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
     }
-    #pdf-canvas { display: block; }
+    /* Display the canvas at the wrap's CSS dimensions; the canvas pixel
+       dimensions are 2x for sharpness on retina + readable text. */
+    #pdf-canvas { display: block; width: 100%; height: 100%; }
     #pdf-bbox {
       position: absolute;
       pointer-events: none;
-      /* No fill — even a faint yellow tint on a small bbox bleeds visually
-         and reads "pink" against the white page. Border-only is cleaner. */
       background: transparent;
+      /* Thick red border + yellow outer glow makes the cited region pop
+         without coloring the document body. */
       border: 3px solid #c0392b;
       border-radius: 2px;
-      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+      box-shadow:
+        0 0 0 4px rgba(255, 235, 59, 0.55),
+        0 0 18px 6px rgba(255, 235, 59, 0.35);
       box-sizing: border-box;
     }
     #pdf-modal-status {
@@ -847,23 +851,25 @@
           const pdf = await loadingTask.promise;
           const pageNum = Math.min(parsePageNumber(fact.where), pdf.numPages);
           const page = await pdf.getPage(pageNum);
-          // Render large enough that text is readable. Cap to viewport width
-          // so the canvas never overflows the modal body.
-          const targetWidth = Math.max(
+
+          // CSS display width — what the user sees.
+          const cssWidth = Math.max(
             720,
-            Math.min(1040, (pdfModal.clientWidth || window.innerWidth) - 80),
+            Math.min(1000, (pdfModal.clientWidth || window.innerWidth) - 80),
           );
+          // Pixel ratio for crisp rendering on retina + zoomed displays.
+          const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
           const viewportRaw = page.getViewport({ scale: 1 });
-          const scale = targetWidth / viewportRaw.width;
-          const viewport = page.getViewport({ scale });
-          pdfCanvas.width = viewport.width;
-          pdfCanvas.height = viewport.height;
-          // Match the wrap to the canvas pixel size so position:absolute
-          // children (the bbox highlight) compute against the right reference.
-          pdfCanvasWrap.style.width = viewport.width + 'px';
-          pdfCanvasWrap.style.height = viewport.height + 'px';
+          const cssScale = cssWidth / viewportRaw.width;
+          const renderViewport = page.getViewport({ scale: cssScale * dpr });
+          // Pixel buffer is dpr × CSS size; CSS sets the display size.
+          pdfCanvas.width = renderViewport.width;
+          pdfCanvas.height = renderViewport.height;
+          const cssHeight = viewportRaw.height * cssScale;
+          pdfCanvasWrap.style.width = cssWidth + 'px';
+          pdfCanvasWrap.style.height = cssHeight + 'px';
           const ctx = pdfCanvas.getContext('2d');
-          await page.render({ canvasContext: ctx, viewport }).promise;
+          await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
           pdfCanvasWrap.style.display = 'block';
           pdfStatus.textContent = '';
 
@@ -884,11 +890,24 @@
               pdfStatus.innerHTML =
                 '<span id="pdf-modal-badge">bbox unavailable for this citation</span>';
             } else {
-              pdfBboxEl.style.left = (x0 * viewport.width) + 'px';
-              pdfBboxEl.style.top = (y0 * viewport.height) + 'px';
-              pdfBboxEl.style.width = (w * viewport.width) + 'px';
-              pdfBboxEl.style.height = (h * viewport.height) + 'px';
+              // Position the highlight in CSS coordinates (matches the wrap).
+              const left = x0 * cssWidth;
+              const top = y0 * cssHeight;
+              const widthPx = w * cssWidth;
+              const heightPx = h * cssHeight;
+              pdfBboxEl.style.left = left + 'px';
+              pdfBboxEl.style.top = top + 'px';
+              pdfBboxEl.style.width = widthPx + 'px';
+              pdfBboxEl.style.height = heightPx + 'px';
               pdfBboxEl.style.display = 'block';
+              // Auto-scroll the modal body so the cited region is visible
+              // without the user having to hunt for it. Center in the
+              // viewport when possible.
+              const body = document.getElementById('pdf-modal-body');
+              if (body) {
+                const targetTop = Math.max(0, top - body.clientHeight / 2 + heightPx / 2);
+                body.scrollTo({ top: targetTop, behavior: 'instant' });
+              }
             }
           } else {
             pdfBboxEl.style.display = 'none';
@@ -915,15 +934,16 @@
             img.onerror = reject;
             img.src = url;
           });
-          const targetWidth = Math.max(
+          const cssWidth = Math.max(
             720,
-            Math.min(1040, (pdfModal.clientWidth || window.innerWidth) - 80),
+            Math.min(1000, (pdfModal.clientWidth || window.innerWidth) - 80),
           );
-          const scale = targetWidth / img.naturalWidth;
-          pdfCanvas.width = img.naturalWidth * scale;
-          pdfCanvas.height = img.naturalHeight * scale;
-          pdfCanvasWrap.style.width = pdfCanvas.width + 'px';
-          pdfCanvasWrap.style.height = pdfCanvas.height + 'px';
+          const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+          const scale = cssWidth / img.naturalWidth;
+          pdfCanvas.width = img.naturalWidth * scale * dpr;
+          pdfCanvas.height = img.naturalHeight * scale * dpr;
+          pdfCanvasWrap.style.width = cssWidth + 'px';
+          pdfCanvasWrap.style.height = (img.naturalHeight * scale) + 'px';
           const ctx = pdfCanvas.getContext('2d');
           ctx.drawImage(img, 0, 0, pdfCanvas.width, pdfCanvas.height);
           pdfCanvasWrap.style.display = 'block';
