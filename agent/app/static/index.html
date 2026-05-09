@@ -372,15 +372,12 @@
       position: absolute;
       pointer-events: none;
       background: transparent;
-      /* Border sits OUTSIDE the bbox content via outline (not border) so
-         the number/text inside is never visually obscured. Soft yellow
-         outer glow draws the eye without painting anything inside. */
-      outline: 2px solid #c0392b;
-      outline-offset: 4px;
+      /* Red border sits outside the bbox via outline + offset so the
+         cited number is never visually obscured. No yellow glow — keep
+         it clean per user feedback. */
+      outline: 2.5px solid #c0392b;
+      outline-offset: 6px;
       border-radius: 2px;
-      box-shadow:
-        0 0 0 8px rgba(255, 235, 59, 0.40),
-        0 0 24px 8px rgba(255, 235, 59, 0.25);
       box-sizing: border-box;
     }
     #pdf-modal-status {
@@ -960,8 +957,10 @@
 
       async function renderImageWithBbox(bytes, mime, fact) {
         // Render the rasterized PDF page (PNG from server) with the bbox
-        // highlight overlaid. Same scaling logic as renderImageWithFallback,
-        // but we also paint the bbox highlight when the citation has one.
+        // highlight overlaid. When the cited bbox is small (a single number
+        // or a row), zoom the page in so the highlighted region is large
+        // enough to see at a glance. The user can scroll the modal body
+        // to see surrounding context.
         const blob = new Blob([bytes], { type: mime || 'image/png' });
         const url = URL.createObjectURL(blob);
         try {
@@ -977,7 +976,33 @@
             pdfModal.clientWidth ||
             window.innerWidth ||
             720;
-          const cssWidth = Math.max(280, availWidth - 32);
+          // Page-fit width — the size we'd render at if there was no bbox.
+          const pageFitWidth = Math.max(280, availWidth - 32);
+
+          // When there's a small bbox, zoom the page in so the cited region
+          // fills a meaningful fraction of the viewport. Target: the cited
+          // bbox should be roughly 22% of the modal width (large enough to
+          // read at a glance, small enough to keep nearby context visible).
+          const bbox = (fact.citation && fact.citation.bbox) || null;
+          let cssWidth = pageFitWidth;
+          if (bbox && Array.isArray(bbox) && bbox.length === 4) {
+            const bboxWidth = bbox[2] - bbox[0];
+            const bboxHeight = bbox[3] - bbox[1];
+            if (
+              bboxWidth > 0 && bboxHeight > 0 &&
+              bboxWidth <= 0.7 && bboxHeight <= 0.7
+            ) {
+              const targetBboxFraction = 0.22;
+              // Wider zoom for narrower bboxes; bounded so we don't render
+              // a 6000px-wide canvas for a comma-sized bbox.
+              const zoomFactor = Math.min(
+                4,
+                Math.max(1, targetBboxFraction / Math.max(bboxWidth, 0.05)),
+              );
+              cssWidth = pageFitWidth * zoomFactor;
+            }
+          }
+
           const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
           const scale = cssWidth / img.naturalWidth;
           const cssHeight = img.naturalHeight * scale;
@@ -994,7 +1019,6 @@
           pdfCanvasWrap.style.display = 'block';
           pdfStatus.textContent = '';
 
-          const bbox = (fact.citation && fact.citation.bbox) || null;
           if (bbox && Array.isArray(bbox) && bbox.length === 4) {
             const [x0, y0, x1, y1] = bbox;
             const w = x1 - x0;
@@ -1016,11 +1040,21 @@
               pdfBboxEl.style.width = widthPx + 'px';
               pdfBboxEl.style.height = heightPx + 'px';
               pdfBboxEl.style.display = 'block';
+              // Center the highlight in the viewport (both axes — when
+              // we zoom in, both vertical and horizontal scrolling
+              // matter).
               if (modalBody) {
                 const targetTop = Math.max(
                   0, top - modalBody.clientHeight / 2 + heightPx / 2,
                 );
-                modalBody.scrollTo({ top: targetTop, behavior: 'instant' });
+                const targetLeft = Math.max(
+                  0, left - modalBody.clientWidth / 2 + widthPx / 2,
+                );
+                modalBody.scrollTo({
+                  top: targetTop,
+                  left: targetLeft,
+                  behavior: 'instant',
+                });
               }
             }
           } else {
