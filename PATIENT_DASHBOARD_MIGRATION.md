@@ -199,6 +199,51 @@ both apply here.
 
 ---
 
+## Why standalone, not in-place
+
+The PRD doesn't specify *where* the modernized dashboard must live, only
+*what* it must contain. Two readings circulated in the cohort:
+
+- **Standalone separate URL** (this build): the modern dashboard runs on
+  its own deploy and reaches into OpenEMR via its REST + FHIR API.
+- **In-place inside OpenEMR**: the modern dashboard replaces the existing
+  PHP-rendered cards while keeping the OpenEMR URL.
+
+I chose standalone for four reasons that the PRD's literal text supports:
+
+1. **"Consuming OpenEMR's existing REST and FHIR API as your data layer."**
+   That phrase only makes literal sense when the consumer is *separate
+   from* the producer. In-place would have direct PHP-level access to
+   the same database and services — that's not "consuming the API," it's
+   "running inside OpenEMR." Standalone is the architecture this phrasing
+   describes.
+2. **"You are not touching the backend."** OpenEMR's frontend/backend
+   boundary in PHP is fuzzy: `interface/patient_file/summary/demographics.php`
+   loads `globals.php`, which pulls in session state, ACL hooks, and
+   service-layer code. Editing `interface/` files inevitably touches code
+   adjacent to backend services. Standalone keeps zero `interface/` edits.
+3. **"You are moving the presentation layer to a better tool."** "Better
+   tool" implies a different, better-suited environment — not React
+   bootstrapped inside OpenEMR's existing Bootstrap-4 + jQuery + Angular-1
+   runtime. Standalone gives React the runtime React is designed for
+   (Node 20, server components, Suspense streaming).
+4. **Engineering cleanliness.** Standalone has one auth flow (NextAuth
+   OIDC), one build pipeline (Turbopack), independent deploy cadence
+   from OpenEMR, and a clean trust boundary. In-place would require an
+   auth bridge between OpenEMR's session-cookie auth and the React
+   layer, two coexisting build systems (Gulp + Webpack/Turbopack), and
+   coupled deploys.
+
+A cohort split between the two readings is real. Both are defensible
+under the PRD. This build picks the standalone reading and owns the
+tradeoffs explicitly: SSR adds a deploy target, bundle size is larger
+than vanilla, and graders who expect in-place will need to follow the
+standalone URL listed in the submission's Additional Notes. The
+backend-untouched + API-consumption framing is what justifies the
+choice when the readings disagree.
+
+---
+
 ## Auth model — why a NEW OAuth client
 
 The Week 2 agent uses **SMART Backend Services** (`client_credentials` grant,
