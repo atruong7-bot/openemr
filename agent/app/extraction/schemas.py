@@ -10,11 +10,12 @@ level means the VLM cannot accidentally produce an unsourced claim.
 """
 from __future__ import annotations
 
+import hashlib
 from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # ---------------------------------------------------------------------------
 # Citation — the load-bearing primitive
@@ -53,11 +54,31 @@ class Citation(BaseModel):
             "Captured tonight; rendered Thursday. None for guideline/openemr_resource."
         ),
     )
+    quote_hash: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 prefix (16 hex chars) of `quote_or_value`. Auto-populated "
+            "by validator. The trace-redaction layer in graph.py replaces "
+            "`quote_or_value` with `<quote_hash:{hash}>` before any payload "
+            "leaves the agent for Langfuse, so PHI in document quotes never "
+            "lands in third-party observability."
+        ),
+    )
 
     @field_validator("quote_or_value")
     @classmethod
     def _cap_quote(cls, v: str) -> str:
         return v if len(v) <= 500 else v[:497] + "..."
+
+    @model_validator(mode="after")
+    def _autopopulate_quote_hash(self) -> "Citation":
+        if not self.quote_hash and self.quote_or_value:
+            object.__setattr__(
+                self,
+                "quote_hash",
+                hashlib.sha256(self.quote_or_value.encode("utf-8")).hexdigest()[:16],
+            )
+        return self
 
     @field_validator("bbox")
     @classmethod

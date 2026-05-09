@@ -332,7 +332,15 @@ def _grade_w2_rubrics(expectations: dict[str, Any], response: dict[str, Any], re
                     continue
                 if ef.get("lab_report"):
                     for r in ef["lab_report"].get("results") or []:
-                        sources_text.append(f"{r.get('value')} {r.get('unit') or ''}")
+                        unit = r.get("unit") or ""
+                        sources_text.append(f"{r.get('value')} {unit}")
+                        # Reference ranges are also legitimate sources — when a
+                        # reply says "above the upper limit of 5.7%" the model
+                        # is quoting `reference_range_high`, not hallucinating.
+                        if r.get("reference_range_low") is not None:
+                            sources_text.append(f"{r['reference_range_low']} {unit}")
+                        if r.get("reference_range_high") is not None:
+                            sources_text.append(f"{r['reference_range_high']} {unit}")
                         if r.get("citation"):
                             sources_text.append(str(r["citation"].get("quote_or_value") or ""))
             for tc in response.get("tool_calls") or []:
