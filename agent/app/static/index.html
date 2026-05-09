@@ -372,13 +372,15 @@
       position: absolute;
       pointer-events: none;
       background: transparent;
-      /* Thick red border + yellow outer glow makes the cited region pop
-         without coloring the document body. */
-      border: 3px solid #c0392b;
+      /* Border sits OUTSIDE the bbox content via outline (not border) so
+         the number/text inside is never visually obscured. Soft yellow
+         outer glow draws the eye without painting anything inside. */
+      outline: 2px solid #c0392b;
+      outline-offset: 4px;
       border-radius: 2px;
       box-shadow:
-        0 0 0 4px rgba(255, 235, 59, 0.55),
-        0 0 18px 6px rgba(255, 235, 59, 0.35);
+        0 0 0 8px rgba(255, 235, 59, 0.40),
+        0 0 24px 8px rgba(255, 235, 59, 0.25);
       box-sizing: border-box;
     }
     #pdf-modal-status {
