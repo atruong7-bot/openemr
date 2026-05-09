@@ -881,7 +881,21 @@
           pdfCanvas.style.width = cssWidth + 'px';
           pdfCanvas.style.height = cssHeight + 'px';
           const ctx = pdfCanvas.getContext('2d');
-          await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+          // Pre-fill the canvas with white. PDF pages have transparent
+          // backgrounds; without this, transparent regions show whatever's
+          // behind the canvas (which can read as pink/grey depending on
+          // browser compositing) and the page looks tinted.
+          ctx.save();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, pdfCanvas.width, pdfCanvas.height);
+          ctx.restore();
+          // Tell PDF.js to also paint a white background per its own
+          // contract (handles cases where the page has its own background).
+          await page.render({
+            canvasContext: ctx,
+            viewport: renderViewport,
+            background: '#ffffff',
+          }).promise;
           pdfCanvasWrap.style.display = 'block';
           pdfStatus.textContent = '';
 
