@@ -8,6 +8,7 @@
 
 - OpenEMR (with embedded Co-Pilot panel): <https://openemr-production-6c45.up.railway.app/>
 - Agent service: <https://agent-production-d866.up.railway.app/>
+- **Patient Dashboard (Next.js port — Week 2 Final): see deployed URL in submission form.** Source: [`dashboard/`](./dashboard); migration defense: [`PATIENT_DASHBOARD_MIGRATION.md`](./PATIENT_DASHBOARD_MIGRATION.md).
 
 **The 30-second pitch.** A primary care physician has 90 seconds between
 patient rooms. The Clinical Co-Pilot lives directly inside OpenEMR's patient

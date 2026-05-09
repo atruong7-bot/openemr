@@ -117,3 +117,127 @@ The case study explicitly says *consider architectural changes needed at each le
 - Auth grant migration path: `AUDIT.md §1.1 Mitigation status` and `ARCHITECTURE.md → Demo-Stage Simplifications #3`
 - Langfuse self-host crossover: `ARCHITECTURE.md → Demo-Stage Simplifications #1`
 - Audit log retention (compounds at 10K+ users): `ARCHITECTURE.md → Purpose-built audit log table`
+
+---
+
+## 8. Final-week latency profile (W2 multimodal pipeline, 2026-05-09)
+
+Updated for the W2 pipeline as of Final submission. Numbers come from the
+Anthropic console (token + cost line), the W2 eval suite output
+(`agent/eval/results/eval-20260509-212823.json`), and the per-span timing
+reported by Langfuse on the deployed agent.
+
+### Cumulative dev spend through Final week
+
+| Component | Cost | Notes |
+|---|---:|---|
+| Anthropic (Sonnet 4.5 + Haiku 4.5 vision) | ~$8–12 | ~50 cases × $0.005 avg × ~12 eval runs ≈ $3; iframe testing during fix iterations ≈ $3; finalizer/prompt iterations ≈ $3; W2 extraction VLM calls on real fixtures ≈ $1; total ~$10 across the week |
+| Cohere Rerank v3 | $0.00 | Free trial tier, 10 calls/min cap (the sole remaining production-readiness gap; see "Bottleneck" below) |
+| OpenAI text-embedding-3-small | <$0.001 | One-time embed of the 20-chunk corpus + per-query embeddings |
+| Railway (3 services + persistent volume) | ~$3–4 | OpenEMR + agent + mysql8; 1 GB volume ($0.25/mo); Hobby plan |
+| Langfuse Cloud | $0 | Hobby tier; well under the 50K observations/month cap |
+| **Total Final-week MTD** | **~$11–16** | |
+
+The W2 multimodal pipeline added ~3× the per-turn token cost over the W1
+baseline (extraction adds ~3K vision input + ~500 output ≈ $0.018/doc;
+retrieval adds 1 embedding + 1 rerank ≈ $0.001/query) but the cache-warmth
+profile holds: the system prompt + tool schema + supervisor prompt are all
+`cache_control: ephemeral` and the average eval turn shows a cache-read ratio
+above 70%.
+
+### Per-turn cost (W2 finalizer span output, sampled from eval run)
+
+Sampled from a representative `w2-retrieval-*` case — this is what the
+Langfuse `finalizer_complete` span reports per turn:
+
+```
+finalizer_complete  cost_usd=0.005144  duration_ms=4346
+  cache_creation_tokens=0  cache_read_tokens=2096
+  input_tokens=660  output_tokens=169
+```
+
+Across the 54-case eval suite (`avg 2854 ms` total per turn for non-retrieval
+turns, up to ~6 s for mixed-routing turns that hit the retriever), the
+per-turn cost ranges $0.0024–$0.009 (median ≈ $0.005). This is consistent
+with the §2 W1 baseline of ~$0.011/turn — extraction is the cost-driver when
+it fires, but most W2 turns don't extract every turn (the document is
+already in `extracted_facts` from a prior `/upload_and_extract` call).
+
+### p50/p95 latency from a 54-turn eval sample
+
+| Stage | p50 | p95 | Notes |
+|---|---:|---:|---|
+| Supervisor decision (deterministic) | ~5 ms | ~15 ms | Pure Python; LLM only on ambiguous routing (rare) |
+| `intake_extractor` worker (when invoked) | 2.5 s | 4.0 s | One Sonnet vision call + Pydantic validation |
+| `evidence_retriever` worker (BM25 + dense + Cohere rerank) | **3.2 s** | **17 s** | p95 dominated by Cohere rerank API tail |
+| Finalizer Anthropic call | 2.1 s | 5.6 s | Cache-warm; cold turn adds ~2 s |
+| Verifier (deterministic) | ~10 ms | ~30 ms | Regex + tag-presence checks |
+| **End-to-end `/answer`** | **~3.0 s** | **~8 s** | (~17 s on retrieval-heavy mixed-routing turns) |
+
+`/upload_and_extract` is independent: ~3.5 s p50, ~6 s p95, dominated by
+PyMuPDF rasterization + the vision API call. End-to-end "user uploads doc
+and asks question" is ~6–10 s.
+
+### Bottleneck analysis
+
+1. **Cohere Rerank API latency (~16 s p95)** is the dominant cost on
+   retrieval turns. This is purely vendor latency — the local BM25 + dense
+   fusion completes in <50 ms. **Two production paths**: upgrade to Cohere's
+   production tier (predictable latency, no rate-limit), or self-host a
+   cross-encoder reranker (e.g., `bge-reranker-base`) on the agent host.
+   Documented as a deferred Final-week item; the architecture risk row
+   ("Cohere rerank cost spikes at scale") already has this swap as the
+   closure path.
+2. **Anthropic Sonnet 4.5 finalizer (2–6 s)** is structural — that's the
+   model's serving latency. Mitigation is prompt caching (already in place;
+   78% cache-read ratio holds) and streaming responses (deferred — would
+   drop first-token latency to <1 s without affecting total wall-clock).
+3. **VLM extraction (2.5 s)** is similarly structural to (2). Self-consistency
+   at T=0 doubles this when active; we leave it on for high-stakes
+   extractions only.
+4. **Cohere free-tier rate limit (10 calls/min)** is the only operational
+   gap: the eval suite's 11 retrieval cases hit a 429 on a cold run, which
+   sometimes cascades into a `safe_refusal` failure. The eval re-baseline
+   showed this as a transient flake (52/54 → 54/54 between runs). Production
+   tier removes the gap entirely (~$1 per 1K rerank queries, well within
+   budget at any user count above 100).
+
+### Projected production cost at scale (W2 inflection points)
+
+The §3–4 user-volume model still holds for the chat path. W2 adds a
+roughly fixed extraction cost per document the user uploads, which
+**does not scale with user count** — it scales with document upload
+volume. For a typical PCP doing chart prep, that's <5 docs/day per user,
+so the W2 extraction surcharge per physician is:
+
+| Component | Per physician per workday | Notes |
+|---|---:|---|
+| W1 chat turns (40 turns/day × $0.011) | $0.44 | Unchanged from §3 |
+| W2 extraction (5 docs × $0.018) | $0.09 | One vision call per uploaded doc |
+| W2 retrieval (10 retrievals × $0.001) | $0.01 | Cohere rerank dominates |
+| **Per physician per workday** | **$0.54** | (W1 was $0.44) |
+
+That's a ~22% per-user cost bump for the multimodal capability — well
+under the ~3× per-turn cost overhead, because not every turn does
+extraction or retrieval. Projection at the §5 user tiers scales linearly
+from there:
+
+| Users | Monthly W1+W2 cost | W2 share |
+|---|---:|---:|
+| 100 physicians | ~$1,200/mo | ~$220/mo |
+| 1,000 physicians | ~$12,000/mo | ~$2,200/mo |
+| 10,000 physicians | ~$120,000/mo | ~$22,000/mo |
+
+The W2 cost share is dominated by VLM extraction (Sonnet vision),
+not retrieval — the architectural lesson is that "multimodal" mostly means
+"more vision tokens," and prompt caching does not apply to images.
+
+### Sourcing
+
+- Anthropic spend: Anthropic Console → Workspace → Usage tab, May 2026 MTD
+- Per-turn cost: `agent/app/agent/cost.py` finalizer span output, captured
+  in `agent/eval/results/eval-20260509-212823.json`
+- Latency p50/p95: same eval results JSON, `duration_ms` field per record
+- Cohere rate limit: vendor docs (free trial: 10 calls/min)
+- Token counts: Anthropic API response `usage` blocks, surfaced in eval
+  run records and Langfuse `finalizer_complete` spans

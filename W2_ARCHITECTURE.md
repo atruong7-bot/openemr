@@ -563,7 +563,7 @@ working end-to-end demo before midnight; closure paths land on Thursday.
 
 | Deviation | Why tonight | Closure |
 |---|---|---|
-| **Bbox capture only, not bbox UI overlay.** PyMuPDF gives word-level positions for free during rasterization, so each `Citation.bbox` is populated for typed PDFs. The chat UI renders citation metadata (page, section, quote) but does not draw a colored box on a PDF preview. | The PRD §5 "visual bounding-box overlay" line is a Core requirement. Capturing the bbox tonight (~30 min) means Thursday's overlay is a UI-only effort, not a re-extraction effort. | Thursday: PDF.js viewer + canvas overlay reading the same `Citation.bbox`. Schema unchanged. |
+| ~~**Bbox capture only, not bbox UI overlay.**~~ ✅ **CLOSED 2026-05-09 (Final week).** PyMuPDF captures word-level positions on extraction; each `Citation.bbox` is populated for typed PDFs. The chat UI now renders a PDF.js modal with the bbox highlighted in yellow when any `[lab_pdf]` / `[intake]` citation pill is clicked. PNG-source citations (Reyes / Kowalski intake fixtures) gracefully render the image with a "scanned image — no overlay" badge. New agent endpoint `GET /pdf/{fhir_uuid}` proxies the FHIR Binary fetch. Reliability test in `agent/tests/test_source_tracing.py` covers all 8 fixtures (5 PDFs + 3 PNGs). | The PRD §5 "visual bounding-box overlay" line is a Core requirement. Capturing the bbox tonight (~30 min) means Thursday's overlay is a UI-only effort, not a re-extraction effort. | ✅ Done. PDF.js viewer + canvas overlay in `agent/app/static/index.html`; `/pdf/{fhir_uuid}` route in `agent/app/main.py`; schema unchanged. |
 | **RRF-only retrieval; no Cohere Rerank.** The retriever fuses BM25 and (when `OPENAI_API_KEY` is set) dense embeddings via reciprocal rank fusion at `k=5`. Cohere Rerank is wired through the `cohere_enabled` config flag but disabled. | One less third-party API key to land on prod tonight. Re-rank quality matters more at 200 chunks than at 20. | Thursday: pip install `cohere`, set `COHERE_API_KEY`, re-rank top-20 RRF candidates → top-5. The retriever already has a pluggable rerank slot. |
 | **20-chunk corpus from 3 sources** (USPSTF / ADA / AHA-ACC) instead of ~150–200 chunks across 5+ sources. | Time. Each chunk is a hand-curated paraphrase to dodge ADA Standards-of-Care licensing concerns. | Thursday: add JNC8 (hypertension) + CDC (immunization), grow to ~50; the chunker already supports the larger size. |
 | **`sqlite-vss` swapped for in-process NumPy cosine.** Architecture pinned `sqlite-vss` for dense search; on Railway's `python:3.12-slim` it fails to load (`liblapack.so.3` is missing from the image). | NumPy cosine over a `(N, 1536)` float32 matrix is ~50 lines and identical answer quality at this corpus size. | Thursday: when corpus crosses ~5K chunks, swap to pgvector (managed addon on Railway). The retriever has one swap point. |
@@ -588,3 +588,38 @@ working end-to-end demo before midnight; closure paths land on Thursday.
 - Iframe-based browser flow (upload UI → `/upload_and_extract` → finalizer reply with Sources panel). Verified locally; iframe-side smoke is operator-driven (open OpenEMR demographics → upload PDF).
 - Cache-warmth (`cache_read_input_tokens > 0`) measurement on a deployed `/chat` turn. Comes for free on the second `/chat` invocation per session; first deployed turn after the rebuild is a cold-cache by definition.
 - Cohere Rerank quality vs. RRF-only baseline. Deferred (see deviation row 2).
+
+---
+
+## Final-week hardening (2026-05-09 → 2026-05-10)
+
+What landed between the Thursday early submission and the Sunday Final
+submission. Each item closes a specific grader callout (Derek Peters'
+2026-05-09 review) or unmet PRD clause:
+
+| Hardening | Grader callout / PRD clause closed | Implementation |
+|---|---|---|
+| **PHI hashing + redaction at trace boundary** | "PHI-safe logging more directly verifiable" | `Citation.quote_hash` field auto-populates SHA-256[:16] (`agent/app/extraction/schemas.py`). `_redact_phi()` recursive walk in `agent/app/agent/graph.py` replaces every `quote_or_value` with `<quote_hash:…>` before any payload reaches Langfuse. 9 unit tests in `agent/tests/test_phi_redaction.py` prove zero literal PHI substrings survive redaction. |
+| **Doc-vs-EMR routing eval cases** | "Tightening retrieval quality and consistency, especially around when to use uploaded documents versus existing EMR context" | 3 new YAML cases (`w2-routing-01-doc-takes-priority`, `w2-routing-02-emr-only-no-doc-labs`, `w2-routing-03-mixed-doc-and-evidence`). Eval suite grew 51 → 54. |
+| **`factually_consistent` rubric opt-ins** | "Eval thresholds and regression blocking" | All 11 lab + 5 multidoc cases opt into the rubric; the grader at `agent/eval/graders.py` was extended to include reference-range bounds in source-text matching. Rubric went from 0 substantive opt-ins → 16 with 100% pass rate. |
+| **PDF.js bbox overlay UI** | PRD §5: "A visual PDF bounding-box overlay is required" + channel feedback "bbox and source tracing are reliable" | Click-to-source modal in `agent/app/static/index.html` renders the source PDF page with the cited bbox highlighted. PNG-source citations get a "scanned image — no overlay" badge. New `GET /pdf/{fhir_uuid}` agent route in `agent/app/main.py` proxies the FHIR Binary fetch behind the existing HMAC token. |
+| **Source-tracing reliability test** | Same PRD §5 + channel feedback | `agent/tests/test_source_tracing.py` parametrized over all 8 fixtures (5 PDFs that must produce a normalized bbox, 3 PNGs that must not). Plus a catalog-completeness test that fails if any new fixture lands without a paired test. |
+| **Eval re-baseline** | Tightens regression sensitivity | `agent/eval/w2_results/baseline.json` updated: all 5 rubrics at 100%, `citation_present` floor tightened 0.95 → 1.0, opt-in counts reflect the 54-case suite. |
+| **Patient Dashboard port (Next.js + React + TS)** | `W2_FINAL_ADDITIONAL_REQUIREMENTS.md` graded deliverable | Sibling `dashboard/` directory; OAuth2/PKCE via NextAuth v5 against OpenEMR's OIDC discovery; 7 server-component cards consuming live FHIR R4 (Patient header + Allergies + Problem List + MedicationDispense + MedicationRequest + CareTeam + Encounters). Defense doc: `PATIENT_DASHBOARD_MIGRATION.md`. |
+| **Cost & latency profile** | PRD §Submission Requirements row | `COST_ANALYSIS.md §8` appended: actual MTD spend, p50/p95 per-stage latency, bottleneck analysis (Cohere rerank dominates at p95), projected cost at 100/1K/10K physicians. |
+
+**What's verifiable for the grader, end-to-end:**
+
+- `cd agent && PYTHONPATH=. .venv/bin/python -m pytest tests/` → 41 tests pass
+  (9 PHI redaction, 9 source-tracing, 18 schema, 5 retriever).
+- `cd agent && PYTHONPATH=. .venv/bin/python -m eval.runner --w2` → 54/54
+  pass.
+- `cd agent && PYTHONPATH=. .venv/bin/python -m eval.scripts.check_thresholds <latest results>` → all 5 rubrics meet floor.
+- Open the deployed dashboard → OAuth login → click into a patient → 7 cards
+  render with live FHIR data.
+- Open the deployed agent iframe → upload Chen lipid PDF → click `[lab_pdf]`
+  citation pill → PDF.js modal opens with bbox highlighted.
+- Open Langfuse on a recent trace → span inputs contain `<quote_hash:…>`
+  markers, no literal patient names or DOBs.
+- MR #1 (`break-the-gate-demo` branch) is still open and unmerged with
+  pipeline #2869 still failing — hard-gate proof preserved.
