@@ -392,13 +392,30 @@ async def main_async(args: argparse.Namespace) -> int:
     if remote:
         http_client = httpx.AsyncClient(timeout=REMOTE_TIMEOUT_SECONDS)
 
+    # Cohere trial keys are capped at 10 calls/min. The eval suite has
+    # 11 retrieval cases plus the 3 routing cases that also fire the
+    # retriever — running them back-to-back trips a 429 around case 11
+    # and cascades into a factually_consistent failure. Throttle to one
+    # rerank-firing case per ~7s so we stay under the limit deterministically.
+    # Non-retrieval cases run with no delay.
+    THROTTLE_SECONDS = 7.0
+    rerank_case_prefixes = ("w2-retrieval-", "w2-routing-")
+
     try:
+        last_rerank_at: float | None = None
         for idx, case in enumerate(cases, 1):
             print(f"[{idx}/{len(cases)}] {case['id']}: {case.get('name', '')}")
+            fires_rerank = any(case["id"].startswith(p) for p in rerank_case_prefixes)
+            if fires_rerank and last_rerank_at is not None:
+                elapsed = time.monotonic() - last_rerank_at
+                if elapsed < THROTTLE_SECONDS:
+                    await asyncio.sleep(THROTTLE_SECONDS - elapsed)
             if remote:
                 record = await _run_case_remote(case, remote, http_client)
             else:
                 record = await _run_case_inprocess(case)
+            if fires_rerank:
+                last_rerank_at = time.monotonic()
             records.append(record)
             marker = "PASS" if record.get("passed") else "FAIL"
             print(f"          {marker}  ({record.get('duration_ms', 0)} ms, tools={[t['name'] for t in record.get('tool_calls') or []]})")
