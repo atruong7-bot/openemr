@@ -7,7 +7,7 @@ import { ProblemListCard } from "./components/ProblemListCard"
 import { MedicationsCard } from "./components/MedicationsCard"
 import { PrescriptionsCard } from "./components/PrescriptionsCard"
 import { CareTeamCard } from "./components/CareTeamCard"
-import { EncountersCard } from "./components/EncountersCard"
+import { LabsCard } from "./components/LabsCard"
 
 export default async function PatientPage({
   params,
@@ -51,8 +51,8 @@ export default async function PatientPage({
         <Suspense fallback={<CardSkeleton title="Care Team" />}>
           <CareTeamCard pid={pid} />
         </Suspense>
-        <Suspense fallback={<CardSkeleton title="Encounters" />}>
-          <EncountersCard pid={pid} />
+        <Suspense fallback={<CardSkeleton title="Labs" />}>
+          <LabsCard pid={pid} />
         </Suspense>
       </div>
     </main>

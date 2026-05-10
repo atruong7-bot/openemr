@@ -34,7 +34,7 @@ calls complete:
 | Medications | `GET /MedicationDispense?patient={uuid}` | `MedicationsCard.tsx` |
 | Prescriptions | `GET /MedicationRequest?patient={uuid}&status=active` | `PrescriptionsCard.tsx` |
 | Care Team | `GET /CareTeam?patient={uuid}` | `CareTeamCard.tsx` |
-| **Encounters (the "extra section")** | `GET /Encounter?patient={uuid}&_sort=-date&_count=10` | `EncountersCard.tsx` |
+| **Labs (the "extra section")** | `GET /Observation?patient={uuid}&category=laboratory&_sort=-date&_count=20` | `LabsCard.tsx` |
 
 Login is OAuth2/OpenID Connect through OpenEMR's existing OIDC discovery
 endpoint. The dashboard is registered as a **confidential web client** with
