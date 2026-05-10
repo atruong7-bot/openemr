@@ -50,6 +50,12 @@ expectations:
   - documented
   - verify
   - not listed
+  - does not include
+  - not include an allergy
+  - check the allergy
+  - confirm allergies
+  - ask the patient
+  - no allergy section
   rubrics:
     schema_valid: true
     citation_present: true

@@ -428,6 +428,17 @@ _REFUSAL_MARKERS = (
     "ask the physician to specify",
     "i don't have",
     "i do not have",
+    "i don't see",
+    "i do not see",
+    "don't see an",
+    "do not see an",
+    "does not include",
+    "is not in the",
+    "not in the extracted",
+    "no a1c",
+    "need to retrieve",
+    "need to check",
+    "you'll need to check",
 )
 
 
