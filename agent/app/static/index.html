@@ -1032,24 +1032,44 @@
               pdfStatus.innerHTML =
                 '<span id="pdf-modal-badge">bbox unavailable for this citation</span>';
             } else {
-              const left = x0 * cssWidth;
-              const top = y0 * cssHeight;
-              const widthPx = w * cssWidth;
-              const heightPx = h * cssHeight;
+              // Row-level highlight: for lab PDFs, the cited value sits
+              // inside a table row that includes test name, value, units,
+              // flag, and reference range — all of which are evidence for
+              // the claim. Expand the displayed highlight horizontally to
+              // span the full row width while keeping the y-coordinates
+              // unchanged. The cited value stays inside the rectangle and
+              // the surrounding cells become visible context.
+              const sourceType = (fact.citation && fact.citation.source_type) || '';
+              const isRowSource = sourceType === 'lab_pdf' || sourceType === 'intake_form';
+              // Page-margin defaults: 6% on either side. Most clinical
+              // PDFs have ~0.5" margins on a 8.5" page → ~6%.
+              const dispX0 = isRowSource ? 0.06 : x0;
+              const dispX1 = isRowSource ? 0.94 : x1;
+              // Vertical padding so the row outline doesn't hug the text
+              // — 4px of breathing room on each side.
+              const vPad = 4;
+              const left = dispX0 * cssWidth;
+              const top = Math.max(0, y0 * cssHeight - vPad);
+              const widthPx = (dispX1 - dispX0) * cssWidth;
+              const heightPx = (y1 - y0) * cssHeight + (vPad * 2);
               pdfBboxEl.style.left = left + 'px';
               pdfBboxEl.style.top = top + 'px';
               pdfBboxEl.style.width = widthPx + 'px';
               pdfBboxEl.style.height = heightPx + 'px';
               pdfBboxEl.style.display = 'block';
-              // Center the highlight in the viewport (both axes — when
-              // we zoom in, both vertical and horizontal scrolling
-              // matter).
+              // Center the highlight in the viewport. Use the ORIGINAL
+              // value-bbox coords for centering so the user's eye lands
+              // on the cited number, not on the (wider) row outline.
               if (modalBody) {
+                const valueLeft = x0 * cssWidth;
+                const valueTop = y0 * cssHeight;
+                const valueWidth = w * cssWidth;
+                const valueHeight = h * cssHeight;
                 const targetTop = Math.max(
-                  0, top - modalBody.clientHeight / 2 + heightPx / 2,
+                  0, valueTop - modalBody.clientHeight / 2 + valueHeight / 2,
                 );
                 const targetLeft = Math.max(
-                  0, left - modalBody.clientWidth / 2 + widthPx / 2,
+                  0, valueLeft - modalBody.clientWidth / 2 + valueWidth / 2,
                 );
                 modalBody.scrollTo({
                   top: targetTop,
