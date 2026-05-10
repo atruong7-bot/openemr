@@ -457,6 +457,26 @@ function handle_lab_results(int $patientPid, int $userId, array $body): array
  * Persist intake-form derived facts: allergies, medications, demographics,
  * family history. Uses each native service so existing validators apply.
  */
+/**
+ * Idempotency guard for intake-form-derived rows. Returns true if a row
+ * already exists in `lists` for this patient with this type+title (case-
+ * insensitive), so the caller can skip the insert. Without this every
+ * upload of the same intake form for the same patient would append a new
+ * duplicate row — Margaret Chen's chart accumulated 3x duplicates of every
+ * allergy/med/family-history before this guard landed.
+ */
+function intake_list_row_exists(int $patientPid, string $type, string $title): bool
+{
+    $row = sqlQueryNoLog(
+        "SELECT 1 AS yes FROM lists
+         WHERE pid = ? AND type = ? AND LOWER(title) = LOWER(?) AND activity = 1
+         LIMIT 1",
+        [$patientPid, $type, $title]
+    );
+    return is_array($row) && !empty($row['yes']);
+}
+
+
 function handle_intake_form(int $patientPid, int $userId, string $patientUuid, array $body): array
 {
     $documentId      = (int) ($body['document_id'] ?? 0);
@@ -524,6 +544,11 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
         if (!is_array($a) || empty($a['substance'])) {
             continue;
         }
+        $titleStr = substr((string) $a['substance'], 0, 255);
+        // Idempotency: skip if this allergen is already on the chart.
+        if (intake_list_row_exists($patientPid, 'allergy', $titleStr)) {
+            continue;
+        }
         $citation = is_array($a['citation'] ?? null) ? $a['citation'] : [];
         $comment = sprintf(
             'derivedFrom: DocumentReference/%s; reaction=%s severity=%s; citation=%s',
@@ -533,7 +558,7 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
             substr((string) ($citation['quote_or_value'] ?? ''), 0, 150)
         );
         $payload = [
-            'title'    => substr((string) $a['substance'], 0, 255),
+            'title'    => $titleStr,
             'comments' => $comment,
             'puuid'    => $patientUuid,
         ];
@@ -557,6 +582,11 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
         if (!is_array($m) || empty($m['name'])) {
             continue;
         }
+        $titleStr = substr((string) $m['name'], 0, 255);
+        // Idempotency: skip if this medication is already on the chart.
+        if (intake_list_row_exists($patientPid, 'medication', $titleStr)) {
+            continue;
+        }
         $citation = is_array($m['citation'] ?? null) ? $m['citation'] : [];
         $comment = sprintf(
             'derivedFrom: DocumentReference/%s; dose=%s frequency=%s; citation=%s',
@@ -573,7 +603,7 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
             [
                 $listsUuid,
                 $patientPid,
-                substr((string) $m['name'], 0, 255),
+                $titleStr,
                 $comment,
                 (string) $userId,
             ]
@@ -590,6 +620,11 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
         if (!is_array($fh) || empty($fh['relative']) || empty($fh['condition'])) {
             continue;
         }
+        $titleStr = substr(((string) $fh['relative']) . ': ' . ((string) $fh['condition']), 0, 255);
+        // Idempotency: skip if this relative+condition is already on the chart.
+        if (intake_list_row_exists($patientPid, 'medical_problem', $titleStr)) {
+            continue;
+        }
         $citation = is_array($fh['citation'] ?? null) ? $fh['citation'] : [];
         $comment = sprintf(
             'derivedFrom: DocumentReference/%s; family_history; citation=%s',
@@ -604,7 +639,7 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
             [
                 $listsUuid,
                 $patientPid,
-                substr(((string) $fh['relative']) . ': ' . ((string) $fh['condition']), 0, 255),
+                $titleStr,
                 $comment,
                 (string) $userId,
             ]
