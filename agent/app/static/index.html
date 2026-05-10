@@ -352,17 +352,25 @@
     }
     #pdf-modal-body {
       flex: 1;
+      /* overflow: auto + scrollable axes in both dimensions; flex centering
+         was preventing the overflow region from reaching the left edge of
+         the canvas when the canvas was wider than the modal body. Block
+         layout + margin: 0 auto on the canvas wrap centers when smaller
+         than viewport but still scrolls correctly when larger. */
       overflow: auto;
       padding: 16px;
       background: #f0f1f3;
-      display: flex;
-      align-items: flex-start;
-      justify-content: center;
+      /* Explicitly enable scrollbars so the user always knows the modal
+         is pannable when zoomed in. */
+      scrollbar-gutter: stable both-edges;
     }
     #pdf-canvas-wrap {
       position: relative;
       background: #fff;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+      /* Center horizontally when narrower than viewport; doesn't break
+         scroll-to-edge when wider. */
+      margin: 0 auto;
     }
     /* Canvas pixel dimensions are 2x DPI for sharpness; the JS sets
        canvas.style.width/height explicitly to match the wrap's CSS size,
