@@ -220,6 +220,7 @@ def _enrich_intake_bboxes(
 
     def _enrich(citation: Citation) -> Citation:
         bbox: tuple[float, float, float, float] | None = None
+        page_number: int | None = None
         try:
             hit = find_word_bbox(
                 file_bytes,
@@ -229,13 +230,23 @@ def _enrich_intake_bboxes(
             )
             if hit is not None and hit.score >= 0.6:
                 bbox = hit.bbox
+                page_number = hit.page_number
         except Exception as exc:  # noqa: BLE001
             log.warning("intake_bbox_lookup_failed", error=str(exc))
+
+        # Append the resolved page number to the section label so the UI's
+        # PDF.js modal opens to the right page. Intake citations come in as
+        # section labels ("Medications", "Allergies"); without a parseable
+        # `p.<n>` token the modal defaulted to page 1, which is wrong for
+        # any field that lives on page 2+ of a multi-page form.
+        section = citation.page_or_section
+        if page_number is not None and "p." not in section.lower():
+            section = f"{section} (p.{page_number})"
 
         return Citation(
             source_type="intake_form",
             source_id=src_id,
-            page_or_section=citation.page_or_section,
+            page_or_section=section,
             field_or_chunk_id=citation.field_or_chunk_id,
             quote_or_value=citation.quote_or_value,
             bbox=bbox,
