@@ -372,10 +372,15 @@
          scroll-to-edge when wider. */
       margin: 0 auto;
     }
-    /* Canvas pixel dimensions are 2x DPI for sharpness; the JS sets
-       canvas.style.width/height explicitly to match the wrap's CSS size,
-       so don't override here with 100% (that re-stretches the canvas). */
-    #pdf-canvas { display: block; }
+    /* Canvas displays at JS-set CSS size; the pixel buffer is much
+       larger (300 DPI source), so the browser does high-quality
+       supersampled downscale. high-quality on Safari + crisp-edges
+       on Chrome/Firefox both target sharp text downscaling. */
+    #pdf-canvas {
+      display: block;
+      image-rendering: -webkit-optimize-contrast;
+      image-rendering: crisp-edges;
+    }
     #pdf-bbox {
       position: absolute;
       pointer-events: none;
@@ -984,22 +989,24 @@
             pdfModal.clientWidth ||
             window.innerWidth ||
             720;
-          // OPTION B: render the canvas at SOURCE pixel resolution. The
-          // browser does no scaling (1 source pixel = 1 display pixel), so
-          // text is razor-sharp. The canvas is much larger than the modal
-          // viewport — that's intentional. The user scrolls within the
-          // modal body to see different parts of the page, and we auto-
-          // scroll to the cited region on open so the highlight is in
-          // view immediately.
+          // QUALITY-PRESERVING ZOOM: render the canvas pixel buffer at
+          // FULL source resolution (300 DPI = ~2550x3300 for letter), but
+          // CSS-display it at a moderate size so the user sees more of
+          // the page at once. Because the source buffer is much larger
+          // than the display size, the browser does a supersampled
+          // downscale → text stays sharp at any zoom level.
           //
-          // This matches how Adobe Acrobat and Preview render PDFs at
-          // "actual size" — you see the page at 1:1 and scroll, you
-          // don't see the whole page shrunk to thumbnail.
+          // Default display: 2.2x the modal width — wider than the
+          // viewport so horizontal scroll exists, but most of the page
+          // fits without pan/zoom hunting.
           const bbox = (fact.citation && fact.citation.bbox) || null;
-          // Display the canvas at its full source pixel resolution.
-          // No CSS scale-down → no interpolation blur.
-          const cssWidth = img.naturalWidth;
-          const cssHeight = img.naturalHeight;
+          const targetCssWidth = Math.max(720, availWidth * 2.2);
+          const cssScale = targetCssWidth / img.naturalWidth;
+          const cssWidth = targetCssWidth;
+          const cssHeight = img.naturalHeight * cssScale;
+
+          // Pixel buffer at SOURCE size (no DPR multiplication needed —
+          // 300 DPI source already exceeds any display DPR ratio).
           pdfCanvas.width = img.naturalWidth;
           pdfCanvas.height = img.naturalHeight;
           pdfCanvasWrap.style.width = cssWidth + 'px';
