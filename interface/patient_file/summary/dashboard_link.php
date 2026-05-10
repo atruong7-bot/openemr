@@ -83,26 +83,25 @@ $dashboardUrl = $dashboardBaseUrl . '/patients/' . urlencode($patientUuid);
 ?>
 <style>
     /*
-     * Small floating chip that lives just above the Co-Pilot dock so the
-     * two surfaces feel like a single integrated workflow even though the
-     * Modern Dashboard is a separate Next.js app on its own host.
+     * Top-right floating button that anchors to the chart viewport rather
+     * than competing with the Co-Pilot dock for bottom-right real estate.
      * Per Derek (2026-05-09): "needs to feel connected to the authenticated
      * OpenEMR patient context, not like a disconnected standalone dashboard."
      */
     #dashboard_link {
         position: fixed;
         right: 16px;
-        bottom: 608px;        /* sits above the 580px Co-Pilot dock + 12px gap */
-        z-index: 1041;        /* one above the Co-Pilot dock */
+        top: 12px;
+        z-index: 1041;        /* above OpenEMR's tab strip */
         background: #1a4d7a;
         color: #ffffff;
         text-decoration: none;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
         font-size: 12px;
         font-weight: 600;
-        padding: 8px 14px;
-        border-radius: 999px;
-        box-shadow: 0 4px 12px rgba(20, 26, 38, 0.18);
+        padding: 7px 14px;
+        border-radius: 6px;
+        box-shadow: 0 2px 6px rgba(20, 26, 38, 0.15);
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -114,19 +113,19 @@ $dashboardUrl = $dashboardBaseUrl . '/patients/' . urlencode($patientUuid);
         color: #ffffff;
         text-decoration: none;
     }
-    #dashboard_link::before {
+    #dashboard_link::after {
         content: "↗";
-        font-size: 14px;
+        font-size: 13px;
         line-height: 1;
         font-weight: 400;
+        opacity: 0.85;
     }
     @media (max-width: 480px) {
-        /* On phone portrait the Co-Pilot dock spans full width above the
-         * keyboard area; pin the link to the top of that region instead. */
         #dashboard_link {
-            bottom: auto;
             top: 8px;
             right: 8px;
+            font-size: 11px;
+            padding: 6px 10px;
         }
     }
 </style>
