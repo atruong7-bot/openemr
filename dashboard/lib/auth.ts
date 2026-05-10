@@ -63,7 +63,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             "openid fhirUser offline_access " +
             "user/Patient.read user/AllergyIntolerance.read user/Condition.read " +
             "user/MedicationRequest.read user/MedicationDispense.read " +
-            "user/CareTeam.read user/Encounter.read",
+            "user/CareTeam.read user/Encounter.read user/Observation.read",
         },
       },
       // OpenEMR's discovery doc advertises a userinfo endpoint that has no
