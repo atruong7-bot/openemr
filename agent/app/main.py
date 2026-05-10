@@ -322,6 +322,7 @@ async def pdf_proxy(
     fhir_uuid: str,
     page: int = 1,
     raw: int = 0,
+    width: int = 0,
     principal: EmbedPrincipal = Depends(require_embed_principal),
     x_copilot_token: str | None = Header(default=None, alias="X-Copilot-Token"),
 ) -> Response:
@@ -381,13 +382,18 @@ async def pdf_proxy(
             headers={"Cache-Control": "private, max-age=300"},
         )
 
-    # Rasterize the requested page to PNG via PyMuPDF at high DPI.
-    # 300 DPI is print-quality and stays sharp at any sensible zoom level
-    # without resorting to vector PDF.js rendering (which has color-space
-    # issues with some lab PDFs). Trade-off is payload size: a typical
-    # letter-size lab page is ~1.2-1.8 MB at 300 DPI, but the page is
-    # cached for 5 min via the Cache-Control header so this is a one-time
-    # cost per session.
+    # Rasterize the requested page to PNG via PyMuPDF.
+    #
+    # When the client passes ?width=N, render at the exact pixel width N
+    # (computed from the page's native size). The browser then displays
+    # the PNG 1:1 with no CSS scaling → razor-sharp text at the user's
+    # actual viewport size. This sidesteps every browser interpolation
+    # algorithm — quality is whatever PyMuPDF produces at the requested
+    # resolution, which is print-quality at typical viewport widths.
+    #
+    # Without ?width, fall back to 200 DPI (~1700px wide for letter
+    # pages) — a sensible default for clients that haven't measured
+    # their viewport.
     try:
         import fitz  # PyMuPDF
 
@@ -396,7 +402,17 @@ async def pdf_proxy(
             n_pages = doc.page_count
             page_idx = max(0, min(page - 1, n_pages - 1))
             pdf_page = doc[page_idx]
-            pix = pdf_page.get_pixmap(dpi=300, alpha=False)
+            if width and width > 0:
+                # Bound width to a sane range so a malicious / typo'd
+                # query can't make the agent rasterize a 50000px image.
+                target_width = max(400, min(width, 4000))
+                page_width_pt = pdf_page.rect.width or 612.0
+                # PyMuPDF uses a transformation matrix; scale = pixels / pts.
+                scale = target_width / page_width_pt
+                matrix = fitz.Matrix(scale, scale)
+                pix = pdf_page.get_pixmap(matrix=matrix, alpha=False)
+            else:
+                pix = pdf_page.get_pixmap(dpi=200, alpha=False)
             png_bytes = pix.tobytes("png")
         finally:
             doc.close()
