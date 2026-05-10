@@ -47,8 +47,22 @@ function statusColor(status: string | undefined): string {
 }
 
 export async function PrescriptionsCard({ pid }: { pid: string }) {
+  // OpenEMR keeps two distinct medication tracks:
+  //   * `lists` table (type='medication') — the patient's current med
+  //     list as known from intake/history; surfaces in OpenEMR's
+  //     Medications card
+  //   * `prescriptions` table — orders written through OpenEMR's
+  //     e-prescribing workflow; surfaces in OpenEMR's Prescriptions
+  //     card and is what FHIR returns for MedicationRequest with
+  //     category=community
+  //
+  // We mirror that split by filtering Prescriptions to community-
+  // category entries only. Margaret's meds came from intake-form
+  // persistence (lists table) so this card correctly shows
+  // "Nothing recorded" — matching OpenEMR's PHP Prescriptions card.
   const bundle = await fhirSearch("MedicationRequest", {
     patient: pid,
+    category: "community",
     _sort: "-authored",
     _count: 25,
   })
