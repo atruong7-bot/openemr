@@ -313,6 +313,76 @@ function handle_doc_upload(int $patientPid, int $userId, string $patientUuid): a
 }
 
 /**
+ * Replace-on-upload semantics for lab panels: delete any existing
+ * Co-Pilot-sourced procedure_order + procedure_report + procedure_result
+ * rows for this (patient, collection_date) so the inbound panel becomes
+ * the single source of truth for that date.
+ *
+ * Scoped tightly:
+ *   - Only Co-Pilot-written rows (procedure_order_code.procedure_name =
+ *     'Co-Pilot extracted lab panel') are removed; rows from OpenEMR's
+ *     native lab interface for the same date are preserved.
+ *   - Only matches on the exact `procedure_order.date_collected`; lab
+ *     panels from other dates are untouched.
+ *
+ * Returns the count of procedure_result rows deleted, for diagnostics.
+ */
+function delete_existing_copilot_lab_panel(int $patientPid, string $collectionDate): int
+{
+    $orders = sqlStatementNoLog(
+        "SELECT po.procedure_order_id AS order_id
+           FROM procedure_order po
+           INNER JOIN procedure_order_code poc
+                   ON poc.procedure_order_id = po.procedure_order_id
+           WHERE po.patient_id = ?
+             AND po.date_collected = ?
+             AND po.procedure_order_type = 'laboratory_test'
+             AND poc.procedure_name = 'Co-Pilot extracted lab panel'",
+        [$patientPid, $collectionDate]
+    );
+    $orderIds = [];
+    while ($row = sqlFetchArray($orders)) {
+        $orderIds[] = (int) $row['order_id'];
+    }
+    if (empty($orderIds)) {
+        return 0;
+    }
+
+    $deletedResults = 0;
+    foreach ($orderIds as $orderId) {
+        $countRow = sqlQueryNoLog(
+            "SELECT COUNT(*) AS n FROM procedure_result pr
+               INNER JOIN procedure_report rep
+                       ON rep.procedure_report_id = pr.procedure_report_id
+               WHERE rep.procedure_order_id = ?",
+            [$orderId]
+        );
+        $deletedResults += (int) ($countRow['n'] ?? 0);
+
+        sqlStatement(
+            "DELETE pr FROM procedure_result pr
+               INNER JOIN procedure_report rep
+                       ON rep.procedure_report_id = pr.procedure_report_id
+               WHERE rep.procedure_order_id = ?",
+            [$orderId]
+        );
+        sqlStatement(
+            "DELETE FROM procedure_report WHERE procedure_order_id = ?",
+            [$orderId]
+        );
+        sqlStatement(
+            "DELETE FROM procedure_order_code WHERE procedure_order_id = ?",
+            [$orderId]
+        );
+        sqlStatement(
+            "DELETE FROM procedure_order WHERE procedure_order_id = ?",
+            [$orderId]
+        );
+    }
+    return $deletedResults;
+}
+
+/**
  * Insert a procedure_order + procedure_report + procedure_result trio that
  * mirrors the structure OpenEMR's own labs UI writes when a result file
  * comes in from a lab interface. The FHIR Observation read service maps
@@ -339,6 +409,45 @@ function handle_lab_results(int $patientPid, int $userId, array $body): array
     }
     $requiresReview = !empty($body['requires_review']);
     $resultStatus   = $requiresReview ? 'preliminary' : 'final';
+
+    // Replace-on-upload: an inbound lab panel is the new source of truth
+    // for (patient, collection_date). Any prior Co-Pilot-written panel for
+    // that exact date is removed before we insert. Other lab dates and
+    // non-Co-Pilot lab rows (from OpenEMR's native lab interface) are
+    // preserved. Without this every re-upload appended a fresh panel —
+    // Margaret Chen's chart accumulated 13 procedure_result rows for an
+    // 8-test panel before this guard landed.
+    $replacedRowCount = delete_existing_copilot_lab_panel($patientPid, $collectionRaw);
+
+    // In-payload dedupe: collapse any duplicate (result_code/test_name +
+    // value + units) tuples in the inbound results array so a single
+    // upload can never produce same-row dupes inside one panel. The agent
+    // extraction is normally deterministic, but defensive dedupe here
+    // means the persisted panel is canonical regardless of upstream noise.
+    $seenKeys = [];
+    $deduped  = [];
+    foreach ($results as $r) {
+        if (!is_array($r)) {
+            continue;
+        }
+        $loinc    = trim((string) ($r['loinc_code'] ?? ''));
+        $testName = (string) ($r['test_name'] ?? '');
+        $code     = $loinc !== '' ? $loinc : substr($testName, 0, 31);
+        $value    = substr((string) ($r['value'] ?? ''), 0, 255);
+        $units    = substr((string) ($r['unit'] ?? ''), 0, 31);
+        $key      = strtolower($code) . '|' . strtolower($value) . '|' . strtolower($units);
+        if (isset($seenKeys[$key])) {
+            continue;
+        }
+        $seenKeys[$key] = true;
+        $deduped[] = $r;
+    }
+    $results = $deduped;
+    if (empty($results)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'no_results']);
+        exit;
+    }
 
     // 1. procedure_order
     $orderUuid = (new UuidRegistry(['table_name' => 'procedure_order']))->createUuid();

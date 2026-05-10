@@ -7,6 +7,55 @@ This is the running snapshot at end-of-Thursday after the demo was recorded and 
 
 ---
 
+## Status as of 2026-05-10 — closeout
+
+All items below shipped before Final submission. Sunday work concluded with the
+following closure pattern; see the project memory and recent git log for the
+authoritative state:
+
+- **Item 0 — Tag `thursday-early-submission`** — ✅ shipped (tag at `7374ef0d9`).
+- **NEW — Patient dashboard port** — ✅ shipped. Next.js + React + TypeScript, deployed at
+  `https://dashboard-production-b3c6.up.railway.app/`. OAuth2/PKCE via NextAuth
+  v5 (separate API client `b41JISohfXecQWcSbwbsYByRvGJlH59GN35Ew34lKOA` registered
+  in OpenEMR). 6 cards (Allergies, Problem List, Medications, Prescriptions,
+  Care Team, Labs) + patient header. Defense doc landed at
+  `PATIENT_DASHBOARD_MIGRATION.md`. Cross-link chip wired in
+  `interface/patient_file/summary/dashboard_link.php`.
+- **Item 1 — PDF.js bbox overlay** — ✅ shipped. Modal viewer, server-side
+  rasterize at 200 DPI, page-aware citations, row-wide highlight for lab
+  citations, tight word-level box for intake-form citations.
+- **Item 2 — Cost & latency report** — ✅ shipped as §8 in `COST_ANALYSIS.md`.
+  Vendor-console-sourced actuals: ~$7.20 cumulative through Final week, 77.3%
+  Anthropic cache-read ratio.
+- **Item 3 — Demo re-record** — re-recording Sunday morning to cover the
+  dashboard, bbox overlay, cross-link chip, Langfuse PHI redaction, and CI
+  hard-gate. Original Thursday video covered the agent surface.
+- **Item 5 — `factually_consistent` rubric opt-ins** — ✅ shipped on all 11 lab
+  cases + 5 multidoc cases.
+- **Item 7 — Re-baseline `baseline.json`** — ✅ shipped. Suite expanded
+  51 → 54 cases (added doc-vs-EMR routing); all 5 rubrics at 100%.
+- **PHI hashing + redaction** — ✅ shipped (`Citation.quote_hash`,
+  `_redact_phi` in `agent/app/agent/graph.py`, 9 new unit tests).
+- **Identity-mismatch guard** — ✅ shipped in `copilot_persist.php`. Rejects
+  intake-form uploads where form name+DOB doesn't match the chart's. Recovery
+  SQL at `sql/copilot_recover_kowalski.sql` already executed.
+- **Dedupe-on-insert guard** for intake re-uploads — ✅ shipped
+  (`intake_list_row_exists` helper in `copilot_persist.php`).
+- **Reserved-word fix** in `copilot_persist.php` lab INSERT — ✅ shipped.
+  `range`/`date` backticked for MariaDB 10.6+; `test_name` copied to
+  `result_code` so FHIR Observation surfaces it.
+
+Items not pursued (intentional): #4 critic agent (verifier rules + hard-gate
+already cover this surface), #6 click-to-source rich preview (subsumed by bbox
+overlay), all stretch items.
+
+The MR #1 (`break-the-gate-demo` branch) hard-gate proof remains intentionally
+red and unmerged — that's the W2 PRD CI gate evidence; do not merge.
+
+---
+
+---
+
 ## Thursday Early Submission — SUBMITTED 2026-05-07
 
 Demo video recorded and submitted via the submission form. 6 scenes covering grounding on a populated chart, multimodal ingestion + cross-doc reasoning, hybrid retrieval (with the new mixed-routing path), Langfuse observability walkthrough, and the eval gate / failed regression MR. Patient: James Whitaker. Pre-warmed Langfuse trace at `traces/05e17112-afe2-4f1a-8b8e-b9e512ffa8ad` carried scene 5 cleanly past the ingestion-lag risk.
