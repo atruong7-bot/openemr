@@ -992,11 +992,14 @@
               bboxWidth > 0 && bboxHeight > 0 &&
               bboxWidth <= 0.7 && bboxHeight <= 0.7
             ) {
-              const targetBboxFraction = 0.22;
+              // Target the cited bbox to be ~16% of the modal width — large
+              // enough to read at a glance, small enough to keep ~3 rows of
+              // surrounding lab-table context visible without scrolling.
+              const targetBboxFraction = 0.16;
               // Wider zoom for narrower bboxes; bounded so we don't render
               // a 6000px-wide canvas for a comma-sized bbox.
               const zoomFactor = Math.min(
-                4,
+                3,
                 Math.max(1, targetBboxFraction / Math.max(bboxWidth, 0.05)),
               );
               cssWidth = pageFitWidth * zoomFactor;
