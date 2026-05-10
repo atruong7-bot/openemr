@@ -992,12 +992,12 @@
               bboxWidth > 0 && bboxHeight > 0 &&
               bboxWidth <= 0.7 && bboxHeight <= 0.7
             ) {
-              // Target the cited bbox to be ~12% of the modal width — large
-              // enough to read at a glance, small enough to show the full
-              // lab-table block (header + 5+ rows) around the cited row.
-              const targetBboxFraction = 0.12;
+              // Target the cited bbox to be ~8% of the modal width — wide
+              // enough field of view to show the whole patient banner +
+              // full lipid table without scrolling at default zoom.
+              const targetBboxFraction = 0.08;
               const zoomFactor = Math.min(
-                2.5,
+                2.0,
                 Math.max(1, targetBboxFraction / Math.max(bboxWidth, 0.05)),
               );
               cssWidth = pageFitWidth * zoomFactor;
@@ -1036,22 +1036,32 @@
               // inside a table row that includes test name, value, units,
               // flag, and reference range — all of which are evidence for
               // the claim. Expand the displayed highlight horizontally to
-              // span the full row width while keeping the y-coordinates
-              // unchanged. The cited value stays inside the rectangle and
-              // the surrounding cells become visible context.
+              // span the full row width AND vertically to span the row's
+              // visual height (the bbox from PyMuPDF tightly hugs text
+              // glyph baselines, but a table row visually extends well
+              // above and below the text into the cell padding).
               const sourceType = (fact.citation && fact.citation.source_type) || '';
               const isRowSource = sourceType === 'lab_pdf' || sourceType === 'intake_form';
               // Page-margin defaults: 6% on either side. Most clinical
               // PDFs have ~0.5" margins on a 8.5" page → ~6%.
               const dispX0 = isRowSource ? 0.06 : x0;
               const dispX1 = isRowSource ? 0.94 : x1;
-              // Vertical padding so the row outline doesn't hug the text
-              // — 4px of breathing room on each side.
-              const vPad = 4;
+              // Inflate y-coordinates so the row outline wraps the FULL
+              // table row, not just the text inside it. PyMuPDF returns
+              // the bbox of the glyph baselines (~1-2% page height); a
+              // typical table row is ~3-4% page height. Inflate by ~80%
+              // of the bbox height on each side so the rectangle visually
+              // hugs the row borders. Use page-relative units so the
+              // padding scales with zoom level.
+              const yPad = isRowSource
+                ? Math.max((y1 - y0) * 0.8, 0.008)  // at least 0.8% of page
+                : 4 / cssHeight;                     // tight bbox: 4px CSS
+              const dispY0 = Math.max(0, y0 - yPad);
+              const dispY1 = Math.min(1, y1 + yPad);
               const left = dispX0 * cssWidth;
-              const top = Math.max(0, y0 * cssHeight - vPad);
+              const top = dispY0 * cssHeight;
               const widthPx = (dispX1 - dispX0) * cssWidth;
-              const heightPx = (y1 - y0) * cssHeight + (vPad * 2);
+              const heightPx = (dispY1 - dispY0) * cssHeight;
               pdfBboxEl.style.left = left + 'px';
               pdfBboxEl.style.top = top + 'px';
               pdfBboxEl.style.width = widthPx + 'px';
