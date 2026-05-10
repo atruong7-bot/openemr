@@ -420,11 +420,16 @@ function handle_lab_results(int $patientPid, int $userId, array $body): array
             (string) ($citation['field_or_chunk_id'] ?? ''),
             substr((string) ($citation['quote_or_value'] ?? ''), 0, 200)
         );
+        // `range` is a reserved word in MariaDB 10.6+; backticks required.
+        // Without them the entire INSERT silently failed since W2 MVP —
+        // procedure_order + procedure_report rows landed but every
+        // procedure_result INSERT errored, leaving lab values invisible
+        // in OpenEMR's chart and unreachable through FHIR Observation.
         sqlInsert(
             "INSERT INTO procedure_result
                 (uuid, procedure_report_id, result_data_type,
-                 result_code, result_text, date,
-                 units, result, range, abnormal,
+                 result_code, result_text, `date`,
+                 units, result, `range`, abnormal,
                  comments, document_id, result_status)
              VALUES (?, ?, 'N', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
