@@ -244,6 +244,57 @@ choice when the readings disagree.
 
 ---
 
+## Workflow integration — closing the "disconnected page" concern
+
+Derek (W2 grader) clarified in Slack on 2026-05-09:
+
+> *"No, it is not wrong to have a separate URL, but for Final it needs to
+> feel connected to the authenticated OpenEMR patient context, not like a
+> disconnected standalone dashboard."*
+
+I asked whether a deep-linked cross-link from OpenEMR's patient summary
+to the dashboard satisfied that bar. Derek confirmed: *"Yes that
+approach is good."*
+
+**What I shipped:**
+
+A small floating chip ("Open in Modern Dashboard ↗") renders just above
+the Co-Pilot dock on OpenEMR's Demographics view. The chip's `href`
+is built server-side from `DASHBOARD_BASE_URL` (env var on the OpenEMR
+service) plus the current patient's FHIR UUID, resolved via the same
+`UuidRegistry::uuidToString` helper `copilot_token.php` uses. Click →
+opens the Modern Dashboard in a new tab, deep-linked to the same
+patient, where the user authenticates via NextAuth's OAuth2 + PKCE
+flow against the same OpenEMR OIDC provider.
+
+The workflow becomes: *clinician opens chart in OpenEMR → clicks the
+chip → sees the modernized cards for the same patient → returns to
+OpenEMR for chart actions if needed.* Two surfaces, one patient
+context, intentional handoff.
+
+**Where it lives in the repo:**
+
+- `interface/patient_file/summary/dashboard_link.php` — the partial that
+  renders the chip (fails silent when `DASHBOARD_BASE_URL` is unset, so
+  a deploy without the env var simply omits the link).
+- `interface/patient_file/summary/demographics.php:1093-1115` — includes
+  both the Co-Pilot panel and the dashboard link, wrapped in try/catch
+  so neither can break the rest of the chart render.
+
+**What this is NOT:**
+
+- Not an in-place embed — the dashboard still runs as a standalone
+  Next.js app on its own URL with its own OAuth session.
+- Not a session-share — the dashboard has its own NextAuth JWT session,
+  not OpenEMR's PHP session cookie. The cross-link is a navigation
+  affordance, not an auth bridge.
+- Not a bidirectional integration — back-link from dashboard to OpenEMR
+  is left for follow-up. The Final-week scope is forward-direction only,
+  per Derek's "feel connected" framing (one-direction is enough to
+  remove the disconnected feel).
+
+---
+
 ## Auth model — why a NEW OAuth client
 
 The Week 2 agent uses **SMART Backend Services** (`client_credentials` grant,

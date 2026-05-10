@@ -1094,6 +1094,17 @@ $oemr_ui = new OemrUI($arrOeUiSettings);
             } catch (\Throwable $copilotPanelError) {
                 error_log("copilot_panel render failed: " . $copilotPanelError->getMessage());
             }
+
+            // Cross-link to the standalone Modern Dashboard (Next.js port).
+            // Closes Derek's "feel connected to the authenticated OpenEMR
+            // patient context" Final-week concern by deep-linking to the same
+            // patient. Renders only when DASHBOARD_BASE_URL is set on the
+            // OpenEMR service; absent env var → silently omits the button.
+            try {
+                include(__DIR__ . "/dashboard_link.php");
+            } catch (\Throwable $dashboardLinkError) {
+                error_log("dashboard_link render failed: " . $dashboardLinkError->getMessage());
+            }
             ?>
             <div class="row">
                 <?php
