@@ -1,6 +1,7 @@
 import { Suspense } from "react"
 import Link from "next/link"
-import { auth, signIn } from "@/lib/auth"
+import { redirect } from "next/navigation"
+import { auth } from "@/lib/auth"
 import { PatientHeader } from "./components/PatientHeader"
 import { AllergiesCard } from "./components/AllergiesCard"
 import { ProblemListCard } from "./components/ProblemListCard"
@@ -23,12 +24,14 @@ export default async function PatientPage({
   //      OpenEMR rejected the refresh; usually because the OAuth client
   //      was disabled on the OpenEMR side after the session was issued)
   //   3. No accessToken in the session
-  // Re-running OAuth in any of those cases gets a fresh token from the
-  // currently-active client, transparently to the user. Avoids the
-  // FHIR 401 → 500-page loop you'd hit if the dashboard tried to use
-  // a stale access token.
+  //
+  // Use redirect() to NextAuth's signin route handler instead of
+  // calling signIn() directly: server components in Next.js 16 can't
+  // write cookies, but signIn() needs to (state/PKCE cookies). The
+  // /api/auth/signin/openemr route IS a route handler, so it can.
   if (!session || !session.accessToken || session.error) {
-    await signIn("openemr", { redirectTo: `/patients/${pid}` })
+    const callback = encodeURIComponent(`/patients/${pid}`)
+    redirect(`/api/auth/signin/openemr?callbackUrl=${callback}`)
   }
 
   return (
