@@ -10,6 +10,45 @@ function display(c: fhir4.CodeableConcept | undefined): string {
   )
 }
 
+/**
+ * Strip XHTML wrapper tags from a FHIR Narrative div and return the inner
+ * text. OpenEMR's FHIR layer sometimes returns Observation.code.coding
+ * as data-absent-reason "unknown" (when procedure_result.result_code is
+ * empty) but puts the human-readable test name in resource.text.div as
+ * embedded XHTML — same pattern AllergyIntolerance uses.
+ */
+function narrativeText(text: fhir4.Narrative | undefined): string | undefined {
+  const div = text?.div
+  if (!div) return undefined
+  const stripped = div
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+  return stripped || undefined
+}
+
+function testName(o: fhir4.Observation): string {
+  const c = o.code
+  // Skip the data-absent-reason coding the way AllergiesCard does.
+  const realCoding = c?.coding?.find(
+    (x) =>
+      x.system !==
+      "http://terminology.hl7.org/CodeSystem/data-absent-reason",
+  )
+  return (
+    c?.text ??
+    realCoding?.display ??
+    realCoding?.code ??
+    narrativeText(o.text) ??
+    "(unspecified)"
+  )
+}
+
 function valueOf(o: fhir4.Observation): string {
   if (o.valueQuantity) {
     const v = o.valueQuantity.value
@@ -82,7 +121,7 @@ export async function LabsCard({ pid }: { pid: string }) {
                     {dateOf(o)}
                   </td>
                   <td className="py-1.5 font-medium text-[var(--foreground)]">
-                    {display(o.code)}
+                    {testName(o)}
                   </td>
                   <td className="py-1.5 text-[var(--foreground)]">
                     {valueOf(o)}

@@ -6,7 +6,6 @@ import { PatientHeader } from "./components/PatientHeader"
 import { AllergiesCard } from "./components/AllergiesCard"
 import { ProblemListCard } from "./components/ProblemListCard"
 import { MedicationsCard } from "./components/MedicationsCard"
-import { PrescriptionsCard } from "./components/PrescriptionsCard"
 import { CareTeamCard } from "./components/CareTeamCard"
 import { LabsCard } from "./components/LabsCard"
 import { CardErrorBoundary } from "./components/CardErrorBoundary"
@@ -64,11 +63,6 @@ export default async function PatientPage({
         <CardErrorBoundary title="Medications">
           <Suspense fallback={<CardSkeleton title="Medications" />}>
             <MedicationsCard pid={pid} />
-          </Suspense>
-        </CardErrorBoundary>
-        <CardErrorBoundary title="Prescriptions">
-          <Suspense fallback={<CardSkeleton title="Prescriptions" />}>
-            <PrescriptionsCard pid={pid} />
           </Suspense>
         </CardErrorBoundary>
         <CardErrorBoundary title="Care Team">
