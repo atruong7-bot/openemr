@@ -1,7 +1,7 @@
 import { Suspense } from "react"
 import Link from "next/link"
-import { redirect } from "next/navigation"
 import { auth } from "@/lib/auth"
+import { AutoSignIn } from "./components/AutoSignIn"
 import { PatientHeader } from "./components/PatientHeader"
 import { AllergiesCard } from "./components/AllergiesCard"
 import { ProblemListCard } from "./components/ProblemListCard"
@@ -25,13 +25,14 @@ export default async function PatientPage({
   //      was disabled on the OpenEMR side after the session was issued)
   //   3. No accessToken in the session
   //
-  // Server components in Next.js 16 can't write cookies, so we can't
-  // call signIn() directly. Instead redirect to /api/relogin (our own
-  // route handler) which CAN write the OAuth state cookies and then
-  // bounces to OpenEMR's /authorize. Deep-link preserved via ?to=.
+  // Re-auth on stale or missing session by rendering a tiny client
+  // component that calls NextAuth's signIn() on mount. v5 routes
+  // signin via POST/CSRF; server-side redirect to /api/auth/signin/
+  // {provider} throws UnknownAction. Client-side signIn() is the
+  // only supported pattern. The user sees "Signing you in…" for ~1s
+  // before landing on the deep-link target.
   if (!session || !session.accessToken || session.error) {
-    const to = encodeURIComponent(`/patients/${pid}`)
-    redirect(`/api/relogin?to=${to}`)
+    return <AutoSignIn callbackUrl={`/patients/${pid}`} />
   }
 
   return (
