@@ -25,13 +25,13 @@ export default async function PatientPage({
   //      was disabled on the OpenEMR side after the session was issued)
   //   3. No accessToken in the session
   //
-  // Use redirect() to NextAuth's signin route handler instead of
-  // calling signIn() directly: server components in Next.js 16 can't
-  // write cookies, but signIn() needs to (state/PKCE cookies). The
-  // /api/auth/signin/openemr route IS a route handler, so it can.
+  // Server components in Next.js 16 can't write cookies, so we can't
+  // call signIn() directly. Instead redirect to /api/relogin (our own
+  // route handler) which CAN write the OAuth state cookies and then
+  // bounces to OpenEMR's /authorize. Deep-link preserved via ?to=.
   if (!session || !session.accessToken || session.error) {
-    const callback = encodeURIComponent(`/patients/${pid}`)
-    redirect(`/api/auth/signin/openemr?callbackUrl=${callback}`)
+    const to = encodeURIComponent(`/patients/${pid}`)
+    redirect(`/api/relogin?to=${to}`)
   }
 
   return (
