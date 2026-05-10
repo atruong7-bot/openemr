@@ -17,7 +17,17 @@ export default async function PatientPage({
 }) {
   const { pid } = await params
   const session = await auth()
-  if (!session?.accessToken) {
+  // Re-auth on three conditions:
+  //   1. No session at all (typical first visit / signed-out user)
+  //   2. Session has an `error` flag (e.g., RefreshAccessTokenError —
+  //      OpenEMR rejected the refresh; usually because the OAuth client
+  //      was disabled on the OpenEMR side after the session was issued)
+  //   3. No accessToken in the session
+  // Re-running OAuth in any of those cases gets a fresh token from the
+  // currently-active client, transparently to the user. Avoids the
+  // FHIR 401 → 500-page loop you'd hit if the dashboard tried to use
+  // a stale access token.
+  if (!session || !session.accessToken || session.error) {
     await signIn("openemr", { redirectTo: `/patients/${pid}` })
   }
 
