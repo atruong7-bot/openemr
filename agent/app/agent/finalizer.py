@@ -22,6 +22,7 @@ citation contract is enforced.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from typing import Any
@@ -85,11 +86,18 @@ async def finalizer_node(state: W2State) -> dict[str, Any]:
         # registry does. The /answer endpoint registered the trace at the
         # start of the turn.
         trace_handle = tracing.get_trace_for_session(state.get("session_id"))
+        # PRD §7 + line 36: traces must not contain raw PHI. The composed
+        # message Claude receives must keep the real values so the model can
+        # reason; the version emitted to Langfuse replaces every cited value
+        # with a SHA-256 hash placeholder. Schema-derived facts (lab values,
+        # demographics, allergies, medications, family history, chief
+        # concern, and guideline snippets) all get hashed.
+        redacted_input = _redact_composed_message_for_trace(composed_user_message)
         gen = tracing.safe_generation(
             trace_handle,
             name="w2_finalizer",
             model=settings.anthropic_model,
-            input={"composed_user_message": composed_user_message[:1500]},
+            input={"composed_user_message": redacted_input[:1500]},
             metadata={
                 "extracted_count": len(extracted),
                 "evidence_count": len(evidence),
@@ -184,6 +192,93 @@ async def finalizer_node(state: W2State) -> dict[str, Any]:
 
 def _passthrough(state: W2State) -> dict[str, Any]:
     return {"reply": state.get("reply")}
+
+
+def _hash_value(text: str) -> str:
+    """SHA-256-prefix tag matching the Citation.quote_hash format used
+    elsewhere in the agent. 16 hex chars is enough to dedupe across an
+    eval suite without making traces unreadable.
+    """
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _redact_composed_message_for_trace(composed: str) -> str:
+    """Replace cited values in the rendered facts/evidence blocks with
+    `<quote_hash:...>` placeholders before the prompt is emitted to a
+    Langfuse span.
+
+    The render functions in this module emit lines in three shapes:
+      `[lab_pdf] page=... field=... "TEST" = VALUE UNIT (range ..., flag=..., collected=...)`
+      `[intake] section=... name=FNAME LNAME dob=YYYY-MM-DD`
+      `[intake] section=... chief_concern="..."`
+      `[intake] section=... medication=NAME DOSE FREQ`
+      `[intake] section=... allergy=SUBSTANCE reaction=... severity=...`
+      `[intake] section=... family_history=RELATIVE: CONDITION`
+      `[guideline] chunk_id=... (...) "SNIPPET"`
+
+    For each, replace the PHI-bearing value with a hash. Tags, page
+    numbers, section names, and reference ranges stay readable so a
+    grader can still see the structural correctness of the prompt.
+    """
+    redacted_lines: list[str] = []
+    for line in composed.splitlines():
+        s = line.rstrip()
+        if s.startswith('- [lab_pdf] '):
+            # Hash the test name (in quotes) and the numeric value.
+            import re
+            s = re.sub(
+                r'"([^"]+)"\s*=\s*([^\s]+)',
+                lambda m: f'"<quote_hash:{_hash_value(m.group(1))}>" = <quote_hash:{_hash_value(m.group(2))}>',
+                s,
+            )
+        elif s.startswith('- [intake] ') and 'name=' in s and 'dob=' in s:
+            import re
+            s = re.sub(
+                r'name=([^\s]*(?:\s[^\s]*)?)\s+dob=(\S+)',
+                lambda m: f'name=<quote_hash:{_hash_value(m.group(1).strip())}> dob=<quote_hash:{_hash_value(m.group(2))}>',
+                s,
+            )
+        elif s.startswith('- [intake] ') and 'chief_concern=' in s:
+            import re
+            s = re.sub(
+                r'chief_concern="([^"]*)"',
+                lambda m: f'chief_concern="<quote_hash:{_hash_value(m.group(1))}>"',
+                s,
+            )
+        elif s.startswith('- [intake] ') and 'medication=' in s:
+            import re
+            s = re.sub(
+                r'medication=(.+)$',
+                lambda m: f'medication=<quote_hash:{_hash_value(m.group(1).strip())}>',
+                s,
+            )
+        elif s.startswith('- [intake] ') and 'allergy=' in s:
+            import re
+            s = re.sub(
+                r'allergy=(.+?) reaction=(.+?) severity=(\S+)',
+                lambda m: (
+                    f'allergy=<quote_hash:{_hash_value(m.group(1))}> '
+                    f'reaction=<quote_hash:{_hash_value(m.group(2))}> '
+                    f'severity={m.group(3)}'
+                ),
+                s,
+            )
+        elif s.startswith('- [intake] ') and 'family_history=' in s:
+            import re
+            s = re.sub(
+                r'family_history=(.+)$',
+                lambda m: f'family_history=<quote_hash:{_hash_value(m.group(1).strip())}>',
+                s,
+            )
+        elif s.startswith('- [guideline] '):
+            import re
+            s = re.sub(
+                r'"([^"]+)"',
+                lambda m: f'"<quote_hash:{_hash_value(m.group(1))}>"',
+                s,
+            )
+        redacted_lines.append(s)
+    return "\n".join(redacted_lines)
 
 
 def _render_facts_block(extracted: list[ExtractedDocument]) -> str:

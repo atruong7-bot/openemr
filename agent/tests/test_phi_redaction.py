@@ -222,3 +222,90 @@ def test_redact_phi_preserves_non_citation_fields() -> None:
     }
     out = _redact_phi(payload)
     assert out == payload
+
+
+# ---------------------------------------------------------------------------
+# Finalizer-trace boundary: the prompt-input emitted to the w2_finalizer
+# Langfuse generation span used to leak PHI before this guard landed.
+# These tests pin the contract: zero PHI substrings survive in the trace
+# input even though the underlying composed_user_message (sent to Claude)
+# still carries the real values for reasoning.
+
+from app.agent.finalizer import _redact_composed_message_for_trace
+
+
+_FULL_FINALIZER_INPUT = """USER QUESTION:
+What does USPSTF recommend for statin therapy in adults her age?
+
+EXTRACTED PATIENT FACTS
+- [lab_pdf] page=p.1 field=row[1].value "Cholesterol, Total" = 232 mg/dL (range None-200, flag=high, collected=2026-04-22)
+- [lab_pdf] page=p.1 field=row[2].value "HDL Cholesterol" = 48 mg/dL (range 50-None, flag=low, collected=2026-04-22)
+- [intake] section=PERSONAL DETAILS name=Margaret Chen dob=1967-08-14
+- [intake] section=REASON FOR TODAY'S VISIT (p.1) chief_concern="Tired during the day, mild chest tightness when walking uphill the past 3 weeks. Worried about my heart since dad had a heart attack."
+- [intake] section=CURRENT MEDICATIONS (p.2) medication=Lisinopril 10 mg PO daily (AM)
+- [intake] section=ALLERGIES & INTOLERANCES (p.2) allergy=Penicillin reaction=Hives all over body (Wheal — SNOMED 247472004) severity=moderate
+- [intake] section=FAMILY HEALTH HISTORY family_history=Father: Myocardial infarction (heart attack)
+- [guideline] chunk_id=uspstf-lipid-screening-md#00 (USPSTF lipid screening) "The USPSTF recommends statin therapy for the primary prevention of CVD..."
+"""
+
+
+def test_finalizer_trace_redaction_strips_patient_identifiers() -> None:
+    out = _redact_composed_message_for_trace(_FULL_FINALIZER_INPUT)
+    assert "Margaret Chen" not in out
+    assert "1967-08-14" not in out
+
+
+def test_finalizer_trace_redaction_strips_lab_test_names_and_values() -> None:
+    out = _redact_composed_message_for_trace(_FULL_FINALIZER_INPUT)
+    assert "Cholesterol, Total" not in out
+    assert "HDL Cholesterol" not in out
+    assert '"232"' not in out  # the value would be hashed
+    assert "= 232 mg/dL" not in out
+
+
+def test_finalizer_trace_redaction_strips_chief_concern_freetext() -> None:
+    out = _redact_composed_message_for_trace(_FULL_FINALIZER_INPUT)
+    assert "Tired during the day" not in out
+    assert "mild chest tightness" not in out
+    assert "dad had a heart attack" not in out
+
+
+def test_finalizer_trace_redaction_strips_medications() -> None:
+    out = _redact_composed_message_for_trace(_FULL_FINALIZER_INPUT)
+    assert "Lisinopril 10 mg" not in out
+    assert "Lisinopril" not in out
+
+
+def test_finalizer_trace_redaction_strips_allergy_substance_and_reaction() -> None:
+    out = _redact_composed_message_for_trace(_FULL_FINALIZER_INPUT)
+    assert "Penicillin" not in out
+    assert "Hives all over body" not in out
+
+
+def test_finalizer_trace_redaction_strips_family_history() -> None:
+    out = _redact_composed_message_for_trace(_FULL_FINALIZER_INPUT)
+    assert "Myocardial infarction" not in out
+    assert "Father: Myocardial" not in out
+
+
+def test_finalizer_trace_redaction_strips_guideline_snippet_text() -> None:
+    out = _redact_composed_message_for_trace(_FULL_FINALIZER_INPUT)
+    assert "USPSTF recommends statin therapy for the primary prevention" not in out
+
+
+def test_finalizer_trace_redaction_preserves_structural_metadata() -> None:
+    """Tags, page numbers, sections, ranges, and flags stay readable so
+    a grader can audit the prompt's structural correctness."""
+    out = _redact_composed_message_for_trace(_FULL_FINALIZER_INPUT)
+    assert "[lab_pdf]" in out
+    assert "[intake]" in out
+    assert "[guideline]" in out
+    assert "page=p.1" in out
+    assert "section=PERSONAL DETAILS" in out
+    assert "flag=high" in out
+    assert "collected=2026-04-22" in out  # collection date is not PHI
+
+
+def test_finalizer_trace_redaction_emits_quote_hash_placeholders() -> None:
+    out = _redact_composed_message_for_trace(_FULL_FINALIZER_INPUT)
+    assert out.count("<quote_hash:") >= 10  # at least one per redacted field
