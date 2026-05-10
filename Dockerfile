@@ -35,5 +35,7 @@ COPY interface/patient_file/summary/copilot_panel.php \
 #   mysql -h "$MYSQL_HOST" -u "$MYSQL_USER" -p"$MYSQL_PASS" "$MYSQL_DATABASE" \
 #       < /opt/copilot/copilot_audit_log.sql
 COPY sql/copilot_audit_log.sql /opt/copilot/copilot_audit_log.sql
+COPY sql/copilot_dedup_lists.sql /opt/copilot/copilot_dedup_lists.sql
+COPY sql/copilot_recover_kowalski.sql /opt/copilot/copilot_recover_kowalski.sql
 
 EXPOSE ${PORT:-80}

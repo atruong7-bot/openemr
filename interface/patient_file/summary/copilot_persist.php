@@ -487,6 +487,56 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
     $chiefConcern    = trim((string) ($body['chief_concern'] ?? ''));
     $chiefConcernCit = is_array($body['chief_concern_citation'] ?? null) ? $body['chief_concern_citation'] : [];
 
+    // Identity-mismatch guard (whole-intake): if the form's demographics
+    // name a different person than the chart open in front of the
+    // clinician, REJECT the entire intake. Allergies / meds / family
+    // history get linked to patient_pid regardless of whose form this is,
+    // so a cross-patient upload would clobber chart-of-record data
+    // silently. Refuse the whole thing rather than partially mis-attribute.
+    //
+    // Pre-empts the same failure mode the demographics-block guard
+    // catches, but earlier in the pipeline so we don't even start
+    // inserting allergies for the wrong patient.
+    if (!empty($demographics['first_name']) && !empty($demographics['last_name'])) {
+        $existing = sqlQuery(
+            "SELECT fname, lname, DOB FROM patient_data WHERE pid = ? LIMIT 1",
+            [$patientPid]
+        );
+        if (is_array($existing)) {
+            $existingLname = strtolower(trim((string) ($existing['lname'] ?? '')));
+            $existingFname = strtolower(trim((string) ($existing['fname'] ?? '')));
+            $existingDob   = trim((string) ($existing['DOB'] ?? ''));
+            $newLname      = strtolower(trim((string) ($demographics['last_name'] ?? '')));
+            $newFname      = strtolower(trim((string) ($demographics['first_name'] ?? '')));
+            $newDob        = trim((string) ($demographics['date_of_birth'] ?? ''));
+
+            $namesMatch = $newLname !== '' && $newLname === $existingLname
+                       && $newFname !== '' && $newFname === $existingFname;
+            $dobMatches = $newDob !== '' && $newDob === $existingDob;
+
+            if (!$namesMatch && !$dobMatches) {
+                error_log(sprintf(
+                    'copilot_persist[intake_form] WHOLE INTAKE REJECTED for pid=%d: ' .
+                    'chart=%s,%s,%s vs intake=%s,%s,%s',
+                    $patientPid,
+                    $existingLname, $existingFname, $existingDob,
+                    $newLname, $newFname, $newDob
+                ));
+                return [
+                    'allergy_uuids'           => [],
+                    'medication_ids'          => [],
+                    'family_history_ids'      => [],
+                    'demographics_updated'    => false,
+                    'demographics_rejected'   => true,
+                    'intake_rejected_reason'  => 'identity_mismatch',
+                    'document_id'             => $documentId,
+                    'encounter_id'            => null,
+                    'encounter_uuid'          => null,
+                ];
+            }
+        }
+    }
+
     // Chief concern: write a form_encounter row whose `reason` carries the
     // intake's stated complaint, then register it via addForm() so it
     // appears in the patient's encounter timeline as "Reason for visit".
@@ -670,20 +720,72 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
             $demoUpdates[$dst] = (string) $demographics[$src];
         }
     }
+    // Identity-mismatch guard: refuse to overwrite chart-of-record
+    // demographics when the intake form's name doesn't reasonably match
+    // the patient currently in front of the clinician (the patient_pid
+    // claim in the embed token).
+    //
+    // Real-world failure mode this prevents: a clinician opens Robert
+    // Kowalski's chart and accidentally uploads James Whitaker's intake
+    // form. Without this guard, Kowalski's patient_data row gets
+    // overwritten with Whitaker's name/DOB/address — clinical-safety
+    // event masquerading as a UX papercut.
+    //
+    // Match is intentionally lenient (last-name token match OR DOB
+    // exact match) so legitimate demographics edits — e.g. patient
+    // legally changed their name, or married — still work, but a wholly
+    // different patient identity is rejected.
     $demographicsUpdated = false;
+    $demographicsRejected = false;
     if (!empty($demoUpdates)) {
-        $sets = [];
-        $bind = [];
-        foreach ($demoUpdates as $col => $val) {
-            $sets[] = "`$col` = ?";
-            $bind[] = $val;
-        }
-        $bind[] = $patientPid;
-        sqlStatement(
-            "UPDATE patient_data SET " . implode(', ', $sets) . " WHERE pid = ?",
-            $bind
+        $existing = sqlQuery(
+            "SELECT fname, lname, DOB FROM patient_data WHERE pid = ? LIMIT 1",
+            [$patientPid]
         );
-        $demographicsUpdated = true;
+        $existingLname = is_array($existing) ? strtolower(trim((string) ($existing['lname'] ?? ''))) : '';
+        $existingFname = is_array($existing) ? strtolower(trim((string) ($existing['fname'] ?? ''))) : '';
+        $existingDob   = is_array($existing) ? trim((string) ($existing['DOB'] ?? '')) : '';
+        $newLname      = strtolower(trim((string) ($demoUpdates['lname'] ?? $existingLname)));
+        $newFname      = strtolower(trim((string) ($demoUpdates['fname'] ?? $existingFname)));
+        $newDob        = trim((string) ($demoUpdates['DOB'] ?? $existingDob));
+
+        $lnameMatches = $newLname !== '' && $newLname === $existingLname;
+        $fnameMatches = $newFname !== '' && $newFname === $existingFname;
+        $dobMatches   = $newDob !== '' && $newDob === $existingDob;
+
+        // Accept if either:
+        //   (a) last name matches AND first name matches (typo-tolerant
+        //       enough? no — we keep this strict on purpose), OR
+        //   (b) DOB matches exactly (catches "married, changed last name").
+        $identityMatches = ($lnameMatches && $fnameMatches) || $dobMatches;
+
+        if ($identityMatches) {
+            $sets = [];
+            $bind = [];
+            foreach ($demoUpdates as $col => $val) {
+                $sets[] = "`$col` = ?";
+                $bind[] = $val;
+            }
+            $bind[] = $patientPid;
+            sqlStatement(
+                "UPDATE patient_data SET " . implode(', ', $sets) . " WHERE pid = ?",
+                $bind
+            );
+            $demographicsUpdated = true;
+        } else {
+            error_log(sprintf(
+                'copilot_persist[intake_form] demographics REJECTED for pid=%d: ' .
+                'chart=%s,%s,%s vs intake=%s,%s,%s — likely cross-patient upload',
+                $patientPid,
+                $existingLname,
+                $existingFname,
+                $existingDob,
+                $newLname,
+                $newFname,
+                $newDob
+            ));
+            $demographicsRejected = true;
+        }
     }
 
     return [
@@ -691,6 +793,7 @@ function handle_intake_form(int $patientPid, int $userId, string $patientUuid, a
         'medication_ids'        => $medicationIds,
         'family_history_ids'    => $familyHistoryIds,
         'demographics_updated'  => $demographicsUpdated,
+        'demographics_rejected' => $demographicsRejected,
         'document_id'           => $documentId,
         'encounter_id'          => $encounterId,
         'encounter_uuid'        => $encounterUuid !== null
