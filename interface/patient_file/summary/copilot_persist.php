@@ -420,11 +420,19 @@ function handle_lab_results(int $patientPid, int $userId, array $body): array
             (string) ($citation['field_or_chunk_id'] ?? ''),
             substr((string) ($citation['quote_or_value'] ?? ''), 0, 200)
         );
-        // `range` is a reserved word in MariaDB 10.6+; backticks required.
-        // Without them the entire INSERT silently failed since W2 MVP —
-        // procedure_order + procedure_report rows landed but every
-        // procedure_result INSERT errored, leaving lab values invisible
-        // in OpenEMR's chart and unreachable through FHIR Observation.
+        // OpenEMR's FHIR Observation mapper reads result_code (LOINC)
+        // for code.coding[0].display. When LOINC is missing (the model
+        // didn't extract one), fall back to the test_name so FHIR
+        // surfaces something meaningful instead of v3-NullFlavor "UNK".
+        // Otherwise the modern dashboard's Labs card shows "unknown"
+        // for every test name.
+        //
+        // Also: `range` and `date` are reserved words in MariaDB 10.6+;
+        // backticks required. Without them the entire INSERT silently
+        // failed pre-fix.
+        $loinc = trim((string) ($r['loinc_code'] ?? ''));
+        $testName = (string) ($r['test_name'] ?? '');
+        $resultCodeForFhir = $loinc !== '' ? $loinc : substr($testName, 0, 31);
         sqlInsert(
             "INSERT INTO procedure_result
                 (uuid, procedure_report_id, result_data_type,
@@ -435,8 +443,8 @@ function handle_lab_results(int $patientPid, int $userId, array $body): array
             [
                 $resultUuid,
                 $procedureReportId,
-                substr((string) ($r['loinc_code'] ?? ''), 0, 31),
-                substr((string) ($r['test_name'] ?? ''), 0, 255),
+                $resultCodeForFhir,
+                substr($testName, 0, 255),
                 $resultDateRaw,
                 substr((string) ($r['unit'] ?? ''), 0, 31),
                 substr((string) ($r['value'] ?? ''), 0, 255),
