@@ -1,7 +1,6 @@
 import { Suspense } from "react"
 import Link from "next/link"
-import { redirect } from "next/navigation"
-import { auth } from "@/lib/auth"
+import { auth, signIn } from "@/lib/auth"
 import { PatientHeader } from "./components/PatientHeader"
 import { AllergiesCard } from "./components/AllergiesCard"
 import { ProblemListCard } from "./components/ProblemListCard"
@@ -15,11 +14,16 @@ export default async function PatientPage({
 }: {
  params: Promise<{ pid: string }>
 }) {
+ const { pid } = await params
  const session = await auth()
  if (!session?.accessToken) {
- redirect("/")
+   // Deep-link preservation: when the user lands here unauthenticated
+   // (typical when arriving via OpenEMR's "Open in Modern Dashboard"
+   // chip in a fresh browser session), kick off OAuth with redirectTo
+   // pointing back at THIS patient's page so post-auth they land on
+   // the chart they came in for, not the patient list.
+   await signIn("openemr", { redirectTo: `/patients/${pid}` })
  }
- const { pid } = await params
 
  return (
  <main className="mx-auto w-full max-w-6xl flex-1 p-6">
