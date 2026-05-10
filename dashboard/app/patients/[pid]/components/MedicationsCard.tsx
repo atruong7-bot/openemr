@@ -12,8 +12,7 @@ function medName(m: fhir4.MedicationDispense): string {
 
 function dose(m: fhir4.MedicationDispense): string {
   const di = m.dosageInstruction?.[0]
-  if (!di) return ""
-  return di.text ?? ""
+  return di?.text ?? ""
 }
 
 export async function MedicationsCard({ pid }: { pid: string }) {
@@ -24,20 +23,19 @@ export async function MedicationsCard({ pid }: { pid: string }) {
   )
 
   return (
-    <Card title="Medications (dispensed)">
+    <Card title="Medications">
       {items.length === 0 ? (
         <EmptyRow />
       ) : (
-        <ul className="space-y-1 text-sm">
+        <ul className="divide-y divide-neutral-100 text-sm">
           {items.map((m) => (
-            <li
-              key={m.id}
-              className="flex items-baseline justify-between gap-3"
-            >
-              <span className="font-medium">{medName(m)}</span>
-              <span className="text-xs text-neutral-500">
-                {dose(m) || m.status}
-              </span>
+            <li key={m.id} className="py-1.5 first:pt-0 last:pb-0">
+              <div className="font-medium text-[var(--foreground)]">{medName(m)}</div>
+              {(dose(m) || m.status) ? (
+                <div className="text-xs text-[var(--muted)]">
+                  {dose(m) || m.status}
+                </div>
+              ) : null}
             </li>
           ))}
         </ul>

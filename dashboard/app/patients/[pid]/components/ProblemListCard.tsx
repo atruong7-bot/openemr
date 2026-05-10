@@ -26,16 +26,17 @@ export async function ProblemListCard({ pid }: { pid: string }) {
       {items.length === 0 ? (
         <EmptyRow />
       ) : (
-        <ul className="space-y-1 text-sm">
+        <ul className="divide-y divide-neutral-100 text-sm">
           {items.map((c) => (
-            <li
-              key={c.id}
-              className="flex items-baseline justify-between gap-3"
-            >
-              <span className="font-medium">{display(c.code)}</span>
-              <span className="text-xs text-neutral-500">
-                {c.onsetDateTime ?? c.recordedDate ?? ""} · {status(c)}
-              </span>
+            <li key={c.id} className="py-1.5 first:pt-0 last:pb-0">
+              <div className="font-medium text-[var(--foreground)]">{display(c.code)}</div>
+              <div className="text-xs text-[var(--muted)]">
+                {c.onsetDateTime ?? c.recordedDate ?? ""}
+                {(c.onsetDateTime || c.recordedDate) && status(c) !== "—" ? " · " : ""}
+                <span className="font-medium uppercase tracking-wide text-green-700">
+                  {status(c) !== "—" ? status(c) : ""}
+                </span>
+              </div>
             </li>
           ))}
         </ul>

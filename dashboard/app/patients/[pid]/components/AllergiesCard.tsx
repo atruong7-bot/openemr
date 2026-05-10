@@ -1,12 +1,6 @@
 import { bundleEntries, fhirSearch } from "@/lib/fhir"
 import { Card, EmptyRow } from "./Card"
 
-/**
- * Pull a human-readable name out of an AllergyIntolerance resource. OpenEMR's
- * FHIR layer doesn't always populate `code.text`/`code.coding[].display`
- * — the allergen name often only appears in `code.coding[].code`, a `note`,
- * or as the resource's `id` slug. Walk the most-specific-first list.
- */
 function allergenName(a: fhir4.AllergyIntolerance): string {
   const c = a.code
   return (
@@ -39,19 +33,18 @@ export async function AllergiesCard({ pid }: { pid: string }) {
       {items.length === 0 ? (
         <EmptyRow />
       ) : (
-        <ul className="space-y-1 text-sm">
+        <ul className="divide-y divide-neutral-100 text-sm">
           {items.map((a) => {
             const reaction = display(a.reaction?.[0]?.manifestation?.[0])
             const severity = a.reaction?.[0]?.severity
             const detail = [reaction, severity].filter(Boolean).join(" · ")
             return (
-              <li
-                key={a.id}
-                className="flex items-baseline justify-between gap-3"
-              >
-                <span className="font-medium">{allergenName(a)}</span>
+              <li key={a.id} className="py-1.5 first:pt-0 last:pb-0">
+                <div className="font-medium text-[var(--foreground)]">
+                  {allergenName(a)}
+                </div>
                 {detail ? (
-                  <span className="text-xs text-neutral-500">{detail}</span>
+                  <div className="text-xs text-[var(--muted)]">{detail}</div>
                 ) : null}
               </li>
             )

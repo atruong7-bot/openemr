@@ -26,20 +26,26 @@ export async function PrescriptionsCard({ pid }: { pid: string }) {
   )
 
   return (
-    <Card title="Prescriptions (active)">
+    <Card title="Prescriptions">
       {items.length === 0 ? (
         <EmptyRow />
       ) : (
-        <ul className="space-y-1 text-sm">
+        <ul className="divide-y divide-neutral-100 text-sm">
           {items.map((m) => (
-            <li
-              key={m.id}
-              className="flex items-baseline justify-between gap-3"
-            >
-              <span className="font-medium">{medName(m)}</span>
-              <span className="text-xs text-neutral-500">
-                {dose(m) || m.status}
-              </span>
+            <li key={m.id} className="py-1.5 first:pt-0 last:pb-0">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="font-medium text-[var(--foreground)]">
+                  {medName(m)}
+                </span>
+                {m.status ? (
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-green-700">
+                    {m.status}
+                  </span>
+                ) : null}
+              </div>
+              {dose(m) ? (
+                <div className="text-xs text-[var(--muted)]">{dose(m)}</div>
+              ) : null}
             </li>
           ))}
         </ul>

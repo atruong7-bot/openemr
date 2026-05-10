@@ -25,17 +25,26 @@ export async function CareTeamCard({ pid }: { pid: string }) {
       {members.length === 0 ? (
         <EmptyRow />
       ) : (
-        <ul className="space-y-1 text-sm">
-          {members.map((p, i) => (
-            <li
-              key={i}
-              className="flex items-baseline justify-between gap-3"
-            >
-              <span className="font-medium">{memberName(p)}</span>
-              <span className="text-xs text-neutral-500">{memberRole(p)}</span>
-            </li>
-          ))}
-        </ul>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-[10px] uppercase tracking-wide text-[var(--muted)] border-b border-neutral-100">
+              <th className="text-left font-semibold pb-1.5">Member</th>
+              <th className="text-left font-semibold pb-1.5">Role</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-neutral-100">
+            {members.map((p, i) => (
+              <tr key={i}>
+                <td className="py-1.5 font-medium text-[var(--foreground)]">
+                  {memberName(p)}
+                </td>
+                <td className="py-1.5 text-xs text-[var(--muted)]">
+                  {memberRole(p)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </Card>
   )

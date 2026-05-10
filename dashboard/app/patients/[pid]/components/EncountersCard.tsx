@@ -31,21 +31,34 @@ export async function EncountersCard({ pid }: { pid: string }) {
   const items = bundleEntries<fhir4.Encounter>(bundle, "Encounter")
 
   return (
-    <Card title="Encounters (last 10)">
+    <Card title="Encounters">
       {items.length === 0 ? (
         <EmptyRow />
       ) : (
-        <ul className="space-y-1 text-sm">
-          {items.map((e) => (
-            <li key={e.id} className="flex items-baseline justify-between gap-3">
-              <span className="font-medium">{encounterType(e)}</span>
-              <span className="text-xs text-neutral-500">
-                {encounterDate(e)}
-                {encounterReason(e) ? ` · ${encounterReason(e)}` : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-[10px] uppercase tracking-wide text-[var(--muted)] border-b border-neutral-100">
+              <th className="text-left font-semibold pb-1.5">Date</th>
+              <th className="text-left font-semibold pb-1.5">Type</th>
+              <th className="text-left font-semibold pb-1.5">Reason</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-neutral-100">
+            {items.map((e) => (
+              <tr key={e.id}>
+                <td className="py-1.5 font-mono text-xs text-[var(--muted)]">
+                  {encounterDate(e)}
+                </td>
+                <td className="py-1.5 font-medium text-[var(--foreground)]">
+                  {encounterType(e)}
+                </td>
+                <td className="py-1.5 text-xs text-[var(--muted)]">
+                  {encounterReason(e)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </Card>
   )
