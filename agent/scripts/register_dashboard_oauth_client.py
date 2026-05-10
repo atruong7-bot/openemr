@@ -43,7 +43,8 @@ DEFAULT_SCOPES = (
     "user/MedicationRequest.read "
     "user/MedicationDispense.read "
     "user/CareTeam.read "
-    "user/Encounter.read"
+    "user/Encounter.read "
+    "user/Observation.read"
 )
 
 

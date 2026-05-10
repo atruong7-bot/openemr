@@ -8,6 +8,7 @@ import { MedicationsCard } from "./components/MedicationsCard"
 import { PrescriptionsCard } from "./components/PrescriptionsCard"
 import { CareTeamCard } from "./components/CareTeamCard"
 import { LabsCard } from "./components/LabsCard"
+import { CardErrorBoundary } from "./components/CardErrorBoundary"
 
 export default async function PatientPage({
   params,
@@ -36,24 +37,36 @@ export default async function PatientPage({
       </Suspense>
 
       <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-        <Suspense fallback={<CardSkeleton title="Allergies" />}>
-          <AllergiesCard pid={pid} />
-        </Suspense>
-        <Suspense fallback={<CardSkeleton title="Problem List" />}>
-          <ProblemListCard pid={pid} />
-        </Suspense>
-        <Suspense fallback={<CardSkeleton title="Medications" />}>
-          <MedicationsCard pid={pid} />
-        </Suspense>
-        <Suspense fallback={<CardSkeleton title="Prescriptions" />}>
-          <PrescriptionsCard pid={pid} />
-        </Suspense>
-        <Suspense fallback={<CardSkeleton title="Care Team" />}>
-          <CareTeamCard pid={pid} />
-        </Suspense>
-        <Suspense fallback={<CardSkeleton title="Labs" />}>
-          <LabsCard pid={pid} />
-        </Suspense>
+        <CardErrorBoundary title="Allergies">
+          <Suspense fallback={<CardSkeleton title="Allergies" />}>
+            <AllergiesCard pid={pid} />
+          </Suspense>
+        </CardErrorBoundary>
+        <CardErrorBoundary title="Problem List">
+          <Suspense fallback={<CardSkeleton title="Problem List" />}>
+            <ProblemListCard pid={pid} />
+          </Suspense>
+        </CardErrorBoundary>
+        <CardErrorBoundary title="Medications">
+          <Suspense fallback={<CardSkeleton title="Medications" />}>
+            <MedicationsCard pid={pid} />
+          </Suspense>
+        </CardErrorBoundary>
+        <CardErrorBoundary title="Prescriptions">
+          <Suspense fallback={<CardSkeleton title="Prescriptions" />}>
+            <PrescriptionsCard pid={pid} />
+          </Suspense>
+        </CardErrorBoundary>
+        <CardErrorBoundary title="Care Team">
+          <Suspense fallback={<CardSkeleton title="Care Team" />}>
+            <CareTeamCard pid={pid} />
+          </Suspense>
+        </CardErrorBoundary>
+        <CardErrorBoundary title="Labs">
+          <Suspense fallback={<CardSkeleton title="Labs" />}>
+            <LabsCard pid={pid} />
+          </Suspense>
+        </CardErrorBoundary>
       </div>
     </main>
   )
