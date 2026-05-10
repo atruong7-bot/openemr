@@ -1031,7 +1031,14 @@
               // glyph baselines, but a table row visually extends well
               // above and below the text into the cell padding).
               const sourceType = (fact.citation && fact.citation.source_type) || '';
-              const isRowSource = sourceType === 'lab_pdf' || sourceType === 'intake_form';
+              // Row-level horizontal inflation: only for lab PDFs where the
+              // cited value sits inside a tight table row with consistent
+              // column geometry. Intake forms have wildly variable layout
+              // (multi-column blocks, paragraph fields, scattered checkbox
+              // grids), so widening the bbox to page-width produces thin
+              // red lines that look broken — keep the tight word bbox for
+              // intake citations instead.
+              const isRowSource = sourceType === 'lab_pdf';
               // Page-margin defaults: 6% on either side. Most clinical
               // PDFs have ~0.5" margins on a 8.5" page → ~6%.
               const dispX0 = isRowSource ? 0.06 : x0;
