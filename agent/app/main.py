@@ -381,8 +381,9 @@ async def pdf_proxy(
             headers={"Cache-Control": "private, max-age=300"},
         )
 
-    # Rasterize the requested page to PNG via PyMuPDF. Render at 144 DPI for
-    # reasonable on-screen quality without huge payloads.
+    # Rasterize the requested page to PNG via PyMuPDF. 200 DPI gives crisp
+    # text at 1.5-2x zoom in the modal without payload-blowing image sizes
+    # (~700KB for a typical letter-size lab PDF page vs. ~400KB at 144 DPI).
     try:
         import fitz  # PyMuPDF
 
@@ -391,7 +392,7 @@ async def pdf_proxy(
             n_pages = doc.page_count
             page_idx = max(0, min(page - 1, n_pages - 1))
             pdf_page = doc[page_idx]
-            pix = pdf_page.get_pixmap(dpi=144, alpha=False)
+            pix = pdf_page.get_pixmap(dpi=200, alpha=False)
             png_bytes = pix.tobytes("png")
         finally:
             doc.close()
