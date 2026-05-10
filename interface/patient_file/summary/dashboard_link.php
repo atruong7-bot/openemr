@@ -89,10 +89,15 @@ $dashboardUrl = $dashboardBaseUrl . '/patients/' . urlencode($patientUuid);
      * OpenEMR patient context, not like a disconnected standalone dashboard."
      */
     #dashboard_link {
-        position: fixed;
+        /* Anchor to the page, not the viewport — scrolls away as the user
+         * pages down through the chart. Co-Pilot dock stays position:fixed
+         * because you want the chat always reachable; this button is a
+         * one-click navigation, not something the user needs persistent
+         * access to. */
+        position: absolute;
         right: 16px;
         top: 12px;
-        z-index: 1041;        /* above OpenEMR's tab strip */
+        z-index: 1041;
         background: #1a4d7a;
         color: #ffffff;
         text-decoration: none;
