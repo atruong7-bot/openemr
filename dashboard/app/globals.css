@@ -1,26 +1,42 @@
 @import "tailwindcss";
 
+/*
+ * OpenEMR-aligned color palette. Same tokens the Co-Pilot iframe uses
+ * (interface/patient_file/summary/copilot_panel.php) so the standalone
+ * dashboard feels like a continuation of the OpenEMR session, not a
+ * disconnected app. No dark-mode override — clinical UIs render
+ * consistently regardless of OS theme.
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f7f8fa;
+  --foreground: #1f2328;
+  --primary: #1a4d7a;
+  --primary-light: #2a6ba8;
+  --surface: #ffffff;
+  --border: #e1e4e8;
+  --muted: #57606a;
+  --accent: #c0392b;
+  --ok: #1f8b4c;
+  --warn: #b08800;
+  --error: #c0392b;
+  --code-bg: #f4f6f9;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-light: var(--primary-light);
+  --color-surface: var(--surface);
+  --color-border: var(--border);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
 }

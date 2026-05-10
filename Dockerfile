@@ -6,7 +6,8 @@
 #   * interface/patient_file/summary/copilot_token.php       (W1 — HMAC token mint)
 #   * interface/patient_file/summary/copilot_audit_log.php   (W1 — per-turn audit)
 #   * interface/patient_file/summary/copilot_persist.php     (W2 — multi-action persistence receiver)
-#   * interface/patient_file/summary/demographics.php        (modified — include the panel)
+#   * interface/patient_file/summary/dashboard_link.php      (Final — cross-link chip to standalone dashboard)
+#   * interface/patient_file/summary/demographics.php        (modified — include the panel + dashboard link)
 #   * sql/copilot_audit_log.sql                              (one-time migration; not auto-applied)
 #
 # Nothing in the base image is removed; every other PHP file is unchanged.
@@ -24,6 +25,7 @@ COPY interface/patient_file/summary/copilot_panel.php \
      interface/patient_file/summary/copilot_token.php \
      interface/patient_file/summary/copilot_audit_log.php \
      interface/patient_file/summary/copilot_persist.php \
+     interface/patient_file/summary/dashboard_link.php \
      interface/patient_file/summary/demographics.php \
      ${OPENEMR_HTDOCS}/interface/patient_file/summary/
 
