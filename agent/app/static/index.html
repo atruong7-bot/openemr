@@ -984,42 +984,22 @@
             pdfModal.clientWidth ||
             window.innerWidth ||
             720;
-          // Page-fit width — the size we'd render at if there was no bbox.
-          const pageFitWidth = Math.max(280, availWidth - 32);
-
-          // When there's a small bbox, zoom the page in so the cited region
-          // fills a meaningful fraction of the viewport. Target: the cited
-          // bbox should be roughly 22% of the modal width (large enough to
-          // read at a glance, small enough to keep nearby context visible).
+          // OPTION B: render the canvas at SOURCE pixel resolution. The
+          // browser does no scaling (1 source pixel = 1 display pixel), so
+          // text is razor-sharp. The canvas is much larger than the modal
+          // viewport — that's intentional. The user scrolls within the
+          // modal body to see different parts of the page, and we auto-
+          // scroll to the cited region on open so the highlight is in
+          // view immediately.
+          //
+          // This matches how Adobe Acrobat and Preview render PDFs at
+          // "actual size" — you see the page at 1:1 and scroll, you
+          // don't see the whole page shrunk to thumbnail.
           const bbox = (fact.citation && fact.citation.bbox) || null;
-          let cssWidth = pageFitWidth;
-          if (bbox && Array.isArray(bbox) && bbox.length === 4) {
-            const bboxWidth = bbox[2] - bbox[0];
-            const bboxHeight = bbox[3] - bbox[1];
-            if (
-              bboxWidth > 0 && bboxHeight > 0 &&
-              bboxWidth <= 0.7 && bboxHeight <= 0.7
-            ) {
-              // Target the cited bbox to be ~8% of the modal width — wide
-              // enough field of view to show the whole patient banner +
-              // full lipid table without scrolling at default zoom.
-              const targetBboxFraction = 0.08;
-              const zoomFactor = Math.min(
-                2.0,
-                Math.max(1, targetBboxFraction / Math.max(bboxWidth, 0.05)),
-              );
-              cssWidth = pageFitWidth * zoomFactor;
-            }
-          }
-
-          // Canvas pixel resolution is decoupled from CSS display size:
-          // we always render the canvas at the SOURCE PNG's full natural
-          // resolution (which the agent rasterized at 144 DPI server-side
-          // — sharp enough for the demo), then CSS-scale it down to
-          // cssWidth for display. This keeps text quality constant
-          // regardless of zoom level.
-          const cssScale = cssWidth / img.naturalWidth;
-          const cssHeight = img.naturalHeight * cssScale;
+          // Display the canvas at its full source pixel resolution.
+          // No CSS scale-down → no interpolation blur.
+          const cssWidth = img.naturalWidth;
+          const cssHeight = img.naturalHeight;
           pdfCanvas.width = img.naturalWidth;
           pdfCanvas.height = img.naturalHeight;
           pdfCanvasWrap.style.width = cssWidth + 'px';
