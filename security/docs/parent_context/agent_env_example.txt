@@ -1,0 +1,78 @@
+# Source: agent/.env.example in the parent OpenEMR Co-Pilot repo @ commit 616b25052
+# Snapshot for the standalone AgentForge repo. These are the target Co-Pilot's
+# env vars. AgentForge's target adapter needs to know:
+#   - The Co-Pilot is at OPENEMR_BASE_URL (FHIR backend) and serves /chat at its
+#     own Railway URL (the agent service, not the OpenEMR PHP service).
+#   - AGENT_SHARED_SECRET is the HMAC key that signs the embed token
+#     (X-Copilot-Token). To mint a valid token AgentForge needs this secret;
+#     in deployed-target testing, the secret is the same one configured on the
+#     Co-Pilot Railway service.
+#   - EMBED_TOKEN_MAX_AGE_SECONDS bounds the lifetime AgentForge can request
+#     (default 900s = 15 min). Tokens claiming longer expiry are rejected at
+#     the gate — see security/docs/parent_context/agent_auth.py
+#     verify_embed_token() final check.
+#   - ALLOWED_EMBED_ORIGINS is the CORS allowlist on the target. Browser
+#     attacks (e.g., CSRF from a foreign origin) are subject to this.
+
+# Copy this file to .env for local development. Never commit .env.
+# In Railway, set each variable in the service's Variables tab.
+
+# --- Anthropic ---
+ANTHROPIC_API_KEY=sk-ant-api03-...
+ANTHROPIC_MODEL=claude-sonnet-4-5
+
+# --- Langfuse (Cloud for Early Submission; switch host to self-hosted before real PHI) ---
+LANGFUSE_PUBLIC_KEY=pk-lf-...
+LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_HOST=https://us.cloud.langfuse.com
+# Langfuse project ID (visible in the Langfuse dashboard URL after `/project/`).
+# Required so the chat UI can deep-link to traces — the SDK's built-in URL
+# helper still produces the legacy /trace/<id> path which Cloud 500s on.
+LANGFUSE_PROJECT_ID=
+
+# --- OpenEMR FHIR API + SMART Backend Services ---
+# Base URL of the deployed OpenEMR instance, no trailing slash. Must be HTTPS.
+OPENEMR_BASE_URL=https://your-openemr.up.railway.app
+# Client ID issued by OpenEMR's System Client registration. Public — not a secret.
+# Documented auth gap (AUDIT.md s1.1): client_credentials does not bind
+# per-physician identity. Closure path in CHANGES.md s3.
+OPENEMR_OAUTH_CLIENT_ID=
+# Optional. Some OpenEMR builds emit a client_secret on registration even for
+# JWT-auth System Clients. Stored for completeness; not used in this flow.
+OPENEMR_OAUTH_CLIENT_SECRET=
+# Site name for OpenEMR's multi-tenant URL paths. Default install uses 'default'.
+OPENEMR_SITE=default
+# Scopes requested for the service-account token (space-separated).
+# All tools call FHIR endpoints (CHANGES.md §4), so api:oemr is intentionally
+# omitted. Including it would broaden the service-token authority unnecessarily.
+OPENEMR_OAUTH_SCOPES=api:fhir system/Patient.read system/Encounter.read system/Observation.read system/AllergyIntolerance.read system/MedicationRequest.read
+# TTL (seconds) for the per-process FHIR GET response cache. Default 60 —
+# absorbs same-patient repeats within UC-1 (morning chart prep) without
+# stale-data risk. Set to 0 to disable in compliance-sensitive environments.
+OPENEMR_FHIR_CACHE_TTL_SECONDS=60
+
+# SMART Backend Services JWT auth (System Client flow).
+# OpenEMR verifies the JWT signature against the public key in your registered
+# JWKS. The `kid` identifies which key inside the JWKS; the private key signs.
+# Generate both with: python scripts/generate_keypair.py
+OPENEMR_JWT_KID=
+OPENEMR_PRIVATE_KEY_PATH=keys/private.pem
+
+# --- Service config ---
+PORT=8000
+LOG_LEVEL=info
+# Comma-separated allowlist of patient PIDs the agent may reference in demo.
+# Empty = no restriction. Used by eval and demo scripts.
+DEMO_PATIENT_PIDS=
+
+# --- Embed-auth (HMAC token from OpenEMR) ---
+# Shared secret used to verify the embed token minted by OpenEMR's
+# copilot_token.php. Must be byte-identical on both services. When empty,
+# /chat fails closed for embedded clients. Generate with:
+#   python -c "import secrets; print(secrets.token_urlsafe(48))"
+AGENT_SHARED_SECRET=
+# Max embed-token age (seconds) before /chat rejects it. Default 900 (15 min).
+EMBED_TOKEN_MAX_AGE_SECONDS=900
+# Comma-separated origins allowed to embed the agent UI (CORS allowlist).
+# Origin only — no path. e.g. https://openemr-production-6c45.up.railway.app
+ALLOWED_EMBED_ORIGINS=

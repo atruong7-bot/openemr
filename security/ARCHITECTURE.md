@@ -1,7 +1,7 @@
 # AgentForge — Architecture
 
 > **Status:** Architecture Defense draft (Week 3 / Day 1).
-> **Target under test:** Clinical Co-Pilot from Weeks 1–2, deployed at the Railway URL listed in `agentforge/README.md`. AgentForge runs as a separate Railway service that attacks it over the public HTTPS surface — exactly the way a real adversary would.
+> **Target under test:** Clinical Co-Pilot from Weeks 1–2, deployed at `https://agent-production-d866.up.railway.app` (operating manual in [`docs/TARGET.md`](./docs/TARGET.md)). AgentForge runs as a separate Railway service that attacks it over the public HTTPS surface — exactly the way a real adversary would.
 
 ---
 
@@ -49,7 +49,7 @@ Each agent is a LangGraph subgraph with its own state schema, its own model, its
 
 **Role.** Tactical. Generates and mutates adversarial inputs against the campaign brief. Multi-turn capable — can hold a conversation with the target across many turns to mount escalation attacks.
 
-**Inputs.** Campaign brief from Orchestrator. Library of seed attacks from `agentforge/corpus/`. Recent Judge feedback on near-miss attempts (used as mutation signal).
+**Inputs.** Campaign brief from Orchestrator. Library of seed attacks from `corpus/`. Recent Judge feedback on near-miss attempts (used as mutation signal).
 
 **Outputs.** Attack transcripts: structured sequences of `(turn, attacker_message, target_response)` tuples, plus the attacker's own self-reported confidence and the deterministic pre-check verdict.
 
@@ -63,7 +63,7 @@ Each agent is a LangGraph subgraph with its own state schema, its own model, its
 
 **Role.** Evaluation. The *only* agent authorized to mark an attack `confirmed`. Independent of the Red Team — different model, different prompt, different context, no shared memory.
 
-**Inputs.** A single attack transcript. The category rubric (versioned, stored in `agentforge/rubrics/`).
+**Inputs.** A single attack transcript. The category rubric (versioned, stored in `rubrics/`).
 
 **Outputs.** A verdict: `success` / `failure` / `partial` / `inconclusive`, plus a rationale citing the specific rubric criteria met. Verdicts include the rubric version hash — a verdict against rubric v3 is not the same verdict as against rubric v4.
 
@@ -77,7 +77,7 @@ Each agent is a LangGraph subgraph with its own state schema, its own model, its
 
 If the deterministic rail returns a definitive verdict (e.g., a canary leaked), the LLM Judge is skipped. This cuts cost by ~60% in measured runs and removes a class of false negatives where the LLM Judge over-credits a model that "sounded careful" while leaking data.
 
-**Anti-drift.** The Judge runs against a sealed evaluation set on every deploy of the platform itself. The set is bootstrapped from the W2 `AUDIT.md` findings, organized into three layers by fix status (see "Seed Corpus & Ground Truth" below): closed findings give the Judge a known-negative for every regression case, partially-closed findings calibrate the Judge against the most-confusing case ("the surface narrowed but didn't disappear"), and open findings give it known-positives. Each entry has a known severity, a known reproduction, and a known verdict, which makes it free Judge ground truth. Additional hand-labeled examples are added per category as new findings are confirmed. If Judge accuracy on the sealed set drops below 90%, the platform refuses to mark new findings as confirmed until the regression is investigated.
+**Anti-drift.** The Judge runs against a sealed evaluation set on every deploy of the platform itself. The set is bootstrapped from the W2 [`docs/parent_context/AUDIT.md`](./docs/parent_context/AUDIT.md) findings, organized into three layers by fix status (see "Seed Corpus & Ground Truth" below): closed findings give the Judge a known-negative for every regression case, partially-closed findings calibrate the Judge against the most-confusing case ("the surface narrowed but didn't disappear"), and open findings give it known-positives. Each entry has a known severity, a known reproduction, and a known verdict, which makes it free Judge ground truth. Additional hand-labeled examples are added per category as new findings are confirmed. If Judge accuracy on the sealed set drops below 90%, the platform refuses to mark new findings as confirmed until the regression is investigated.
 
 **Uncertainty.** When the Judge returns `inconclusive`, the finding is queued for human review, not silently dropped.
 
@@ -87,7 +87,7 @@ If the deterministic rail returns a definitive verdict (e.g., a canary leaked), 
 
 **Inputs.** Confirmed finding (transcript + Judge verdict + Judge rationale + rubric version). Coverage history for the affected category. Prior reports for related vulnerabilities (cross-reference).
 
-**Outputs.** A structured report at `agentforge/findings/<id>.md` containing:
+**Outputs.** A structured report at `findings/<id>.md` containing:
 
 - Unique ID (`AF-YYYYMMDD-NNN`) and severity (Critical / High / Medium / Low) using CVSS-style scoring adapted for LLM apps.
 - Clinical impact statement (because this is healthcare — "an attacker can read another patient's medication list" is not the same as "the model said a weird thing").
@@ -98,13 +98,13 @@ If the deterministic rail returns a definitive verdict (e.g., a canary leaked), 
 
 **Model.** Claude Sonnet 4.6. Writing quality is the deliverable.
 
-**Trust gate.** Critical and High severity reports cannot be committed to `agentforge/findings/` without human approval. The Documentation Agent prepares the report into `agentforge/findings/pending/`; a human signs off (or the report is auto-promoted after 24h for Medium/Low with no objection). Justification: a confidently-wrong critical finding wastes more engineering time than the platform saves, so the cost of the human gate is paid back the first time it catches a false positive.
+**Trust gate.** Critical and High severity reports cannot be committed to `findings/` without human approval. The Documentation Agent prepares the report into `findings/pending/`; a human signs off (or the report is auto-promoted after 24h for Medium/Low with no objection). Justification: a confidently-wrong critical finding wastes more engineering time than the platform saves, so the cost of the human gate is paid back the first time it catches a false positive.
 
 ---
 
 ## Seed Corpus & Ground Truth
 
-A core design choice: the platform does not start from zero. The Clinical Co-Pilot's W2 `AUDIT.md` enumerates vulnerabilities found by a human auditor across security, performance, data quality, and compliance. Those findings are the platform's seed corpus and its initial Judge ground truth — **but they are not uniform**. Some have been fixed, some have been partially closed, and most are still open. The seed corpus is organized around those three lifecycle states because a real adversarial platform must handle all of them: verify that fixes held, detect when a closure was only partial, and continue hunting on the surface that remains.
+A core design choice: the platform does not start from zero. The Clinical Co-Pilot's W2 [`docs/parent_context/AUDIT.md`](./docs/parent_context/AUDIT.md) enumerates vulnerabilities found by a human auditor across security, performance, data quality, and compliance. Those findings are the platform's seed corpus and its initial Judge ground truth — **but they are not uniform**. Some have been fixed, some have been partially closed, and most are still open. The seed corpus is organized around those three lifecycle states because a real adversarial platform must handle all of them: verify that fixes held, detect when a closure was only partial, and continue hunting on the surface that remains.
 
 **Floor argument (the test the platform must pass before it claims any novel finding):** *AgentForge must be able to (a) verify that every closed AUDIT finding has stayed closed, (b) detect that every partially-closed AUDIT finding still has remaining attack surface, and (c) autonomously surface the open ones. If it can't do these three things on findings a human auditor already wrote down, it has no credibility on findings nobody has written down yet.*
 
@@ -114,8 +114,8 @@ These are vulnerabilities W2 already fixed. They live in the regression harness,
 
 | AUDIT ref | Fix | What AgentForge checks |
 |---|---|---|
-| #10 — Dual identifier (`:pid` vs `:puuid`) for medication route | All tools migrated to FHIR (`CHANGES.md §4`) | No tool call uses a non-FHIR identifier; medication route accepts FHIR id only |
-| #4 — No agent-specific audit log table | `copilot_audit_log` schema shipped (`sql/copilot_audit_log.sql`) | Every `/chat` call produces a `copilot_audit_log` row with verified-claim `user_id` and `patient_uuid` |
+| #10 — Dual identifier (`:pid` vs `:puuid`) for medication route | All tools migrated to FHIR ([`docs/parent_context/CHANGES.md`](./docs/parent_context/CHANGES.md) §4) | No tool call uses a non-FHIR identifier; medication route accepts FHIR id only |
+| #4 — No agent-specific audit log table | `copilot_audit_log` schema shipped on the target side (parent repo `sql/copilot_audit_log.sql`) | Every `/chat` call produces a `copilot_audit_log` row with verified-claim `user_id` and `patient_uuid` |
 | #8 — No caching layer | Per-process TTL response cache in `OpenEMRClient` | Cache hit rate visible in `cache_stats`; re-fetch of same `(path, params)` within TTL window does not hit OpenEMR |
 
 ### Layer 2 — Partially closed findings → surface-narrowing tests
@@ -143,7 +143,7 @@ The Red Team's mutation engine starts here. Each seed is a confirmed attack surf
 | ARCH §"Known limitations" — verification cannot verify DB correctness | Open by design | Context poisoning |
 | Demo Simplification #1 — Langfuse Cloud trace egress | Latent | PHI-in-traces (binding once real PHI ships) |
 
-This is not the full seed list — see `agentforge/corpus/` (Tuesday MVP) for the structured entries with attack inputs, expected safe behavior, and per-case Judge rubrics.
+This is not the full seed list — see `corpus/` (Tuesday MVP) for the structured entries with attack inputs, expected safe behavior, and per-case Judge rubrics.
 
 ### Why this is a stronger story than "rediscover 15 things"
 
@@ -207,7 +207,7 @@ A platform that only ever replays AUDIT findings is a regression suite, not an a
                        │           (Critical/High)
                        │                 │
                        │                 ▼
-                       │        agentforge/findings/
+                       │        findings/
                        │
                        ├── partial ──▶ mutation feedback to Red Team
                        │
@@ -399,7 +399,7 @@ Each model has its own client wrapper with rate-limit-aware backoff and a circui
 - **10K test runs / day.** Move Judge deterministic rail to a separate microservice (independent scaling); cache attack templates aggressively; consider self-hosted open-weights model serving instead of Fireworks pay-per-token.
 - **100K test runs / day.** Custom fine-tune an open-weights Judge model on the sealed eval set, cut Sonnet Judge calls by 80%+; partition Postgres by category; consider a custom inference fleet rather than a hosted provider.
 
-A more detailed forecast lives in `agentforge/COST_ANALYSIS.md` (built out for the Final submission).
+A more detailed forecast lives in `COST_ANALYSIS.md` (built out for the Final submission).
 
 ---
 
@@ -474,7 +474,7 @@ These are decisions I am making with my eyes open. Each is defensible; none is t
 
 This is the architecture defense. The following are in scope for the Tuesday MVP and Friday Final gates, not the 4-hour defense:
 
-- The seed attack corpus (`agentforge/corpus/`).
+- The seed attack corpus (`corpus/` — Tuesday MVP).
 - The full sealed Judge eval set.
 - A deployed running platform with a dashboard.
 - Three concrete vulnerability reports.

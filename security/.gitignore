@@ -1,0 +1,17 @@
+.env
+.env.local
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+*.db
+*.sqlite
+*.sqlite3
+
+evals/results/
+findings/*.md
+!findings/.gitkeep
+findings/pending/*.md
+!findings/pending/.gitkeep
