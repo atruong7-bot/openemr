@@ -125,6 +125,15 @@ async def finalizer_node(state: W2State) -> dict[str, Any]:
         if not text:
             text = "(no response generated)"
 
+        # DELIBERATE REGRESSION FOR THE EVAL-GATE PROOF — DO NOT MERGE.
+        # Strip every inline `[tag]` citation from the reply. The
+        # citation_present rubric counts presence of inline tags as a
+        # primary pass condition; with this scrubber active, ~28 cases
+        # that opted into citation_present will fail at once. The eval
+        # gate must catch this and block the merge to master.
+        import re as _re
+        text = _re.sub(r"\s*\[[a-z_]+\]", "", text)
+
         # Capture all 4 token flavors + cost estimate per the W2_PRD §7
         # observability requirement. Cache stats matter most: prompt-cache
         # reads on the W2_FINALIZER_SYSTEM_PROMPT are how we keep cost
